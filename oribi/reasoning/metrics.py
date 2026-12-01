@@ -433,6 +433,11 @@ def _column_caveats(
                     f"{col.name} is missing {col.statistics.missing_rate:.0%} of values; "
                     "aggregates exclude NULLs."
                 )
+            elif warning.code == "non_finite_measure_values":
+                msg = (
+                    f"{col.name} contains non-finite values excluded from finite summaries; "
+                    "they may still affect SQL aggregates."
+                )
             elif warning.code == "negative_measure_values" and includes_sum:
                 msg = (
                     f"{col.name} contains negative values; "

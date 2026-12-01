@@ -1,3 +1,6 @@
+import sqlite3
+from contextlib import closing
+
 import pandas as pd
 import pytest
 
@@ -463,3 +466,31 @@ def test_report_pipeline_accepts_empty_and_single_row_numeric_frames(values):
         assert not context.columns[0].recommendations
     for rendered in (context.to_markdown(), context.to_context()):
         assert "Aggregations: SUM" not in rendered and "Recommended aggregations: SUM" not in rendered
+
+
+@pytest.mark.parametrize("infinite", [float("inf"), float("-inf")])
+def test_infinite_measure_values_are_flagged_on_measure_and_total(infinite):
+    frame = pd.DataFrame({"revenue": [10.0, 20.0, infinite, 30.0]})
+    context = inspect(frame)
+    column = context.get_column("revenue")
+    metric = next(m for m in context.metrics if m.name == "total_revenue")
+
+    warning = next(w for w in column.warnings if w.code == "non_finite_measure_values")
+    assert warning in context.warnings
+    assert warning.evidence[0].details["non_finite_count"] == 1
+    assert any("non-finite values" in caveat for caveat in metric.caveats)
+    assert column.statistics.mean == 20.0
+    assert column.statistics.missing_count == 0
+    with closing(sqlite3.connect(":memory:")) as db:
+        frame.to_sql("dataset", db, index=False)
+        assert db.execute(f"SELECT {metric.sql} FROM dataset").fetchone()[0] == infinite
+
+
+def test_finite_measure_with_nulls_has_no_non_finite_caveat():
+    context = inspect(pd.DataFrame({"revenue": [10.0, 20.0, None, 30.0]}))
+    column = context.get_column("revenue")
+    metric = next(m for m in context.metrics if m.name == "total_revenue")
+
+    assert column.statistics.missing_count == 1
+    assert all(w.code != "non_finite_measure_values" for w in context.warnings)
+    assert all("non-finite" not in caveat for caveat in metric.caveats)

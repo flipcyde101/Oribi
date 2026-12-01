@@ -15,7 +15,7 @@ _NON_ADDITIVE_TOKEN_PAIRS = {("unit", "price"), ("unit", "cost")}
 _COORDINATE_AXIS_TOKENS = {"latitude", "longitude", "lat", "lon", "lng"}
 
 
-def reason_column(name: str, logical_type: str, semantic: SemanticContext, stats: StatisticsContext, row_count: int) -> tuple[tuple[Recommendation, ...], tuple[Warning, ...]]:
+def reason_column(name: str, logical_type: str, semantic: SemanticContext, stats: StatisticsContext, row_count: int, *, non_finite_count: int = 0) -> tuple[tuple[Recommendation, ...], tuple[Warning, ...]]:
     """Build guidance with name-based qualifications for derived measures and balance snapshots."""
     recommendations: list[Recommendation] = []
     warnings: list[Warning] = []
@@ -74,6 +74,8 @@ def reason_column(name: str, logical_type: str, semantic: SemanticContext, stats
         recommendations.append(Recommendation("MEDIAN", "useful", "MEDIAN is useful for central tendency, especially when the distribution may be skewed or contain extreme values.", semantic.evidence))
         recommendations.append(Recommendation("MIN", "valid", "MIN is valid for observing lower bounds across observations.", semantic.evidence))
         recommendations.append(Recommendation("MAX", "valid", "MAX is valid for observing upper bounds across observations.", semantic.evidence))
+        if non_finite_count:
+            warnings.append(Warning("non_finite_measure_values", "medium", f"Non-finite values in {name}", f"{non_finite_count} non-finite values were observed in likely measure {name}.", (Evidence("non_finite_count", f"{non_finite_count} values are infinite or exceed the finite float range", {"non_finite_count": non_finite_count}),), "Finite summaries exclude these values, but they may still affect inferred SQL totals and other aggregates.", "Check the upstream calculation and decide how to handle these values before aggregating."))
         if stats.skewness is not None and abs(stats.skewness) >= 2:
             tail = "small values" if stats.skewness < 0 else "large values"
             warnings.append(Warning(

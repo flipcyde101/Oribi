@@ -10,6 +10,8 @@ All notable changes to Oribi are recorded here.
 
 ### Fixed
 
+- Warn on likely measures containing infinite values, and caveat their inferred metrics, because finite summaries exclude values that SQL aggregates may still include. (#278)
+
 - Withhold temporal-gap warnings when repeated event timestamps dominate cadence evidence, while keeping shared-gap detection for aligned panels. (#261)
 
 - Prefer an independently unique native timestamp over redundant timestamp composites when estimating grain, while retaining the composite candidates for diagnostics. (#260)

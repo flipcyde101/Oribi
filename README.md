@@ -49,7 +49,7 @@ The capabilities in this section are implemented in the current release. Oribi r
 | Relationships | Observed value relationships within the same DataFrame |
 | Analytical metrics | Evidence-backed SQL metric definitions such as entity counts, additive totals, per-entity averages, and ratios |
 | Analysis guidance | Aggregation recommendations for likely measures, identifier counts, dimensions, and categories |
-| Warnings | Duplicate rows, missingness, non-unique identifiers, negative or highly skewed measures, high-cardinality categories and text, and possible gaps in regular datetime series |
+| Warnings | Duplicate rows, missingness, non-unique identifiers, negative, non-finite, or highly skewed measures, high-cardinality categories and text, and possible gaps in regular datetime series |
 
 The `column.cardinality.constancy` field marks a column as constant when at least two non-missing observations share one value. A near-constant column has one value in at least 95% of non-missing rows and at least one exception. The evidence reports counts without including the dominant value. Ambiguous object equality and string-based counting fallbacks do not establish constancy.
 

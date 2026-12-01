@@ -135,7 +135,7 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
         name: profile_column(obs, nrows, options.top_k, options.include_quantiles and not exact_row_limit_exceeded)
         for name, obs in observations.items()
     }
-    stats = {name: statistics for name, (statistics, _) in profiles.items()}
+    stats = {name: statistics for name, (statistics, _, _) in profiles.items()}
     semantics = {
         name: infer_semantic(
             name,
@@ -151,7 +151,7 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
             ),
             date_evidence=observations[name].date_evidence,
         )
-        for name, (statistics, has_fractional_values) in profiles.items()
+        for name, (statistics, has_fractional_values, _) in profiles.items()
     }
     # Unparsed dates can represent the same instant in different forms, and
     # native Period columns represent calendar intervals rather than entity keys.
@@ -203,7 +203,9 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
     columns = []
     for name in names:
         obs = observations[name]
-        recommendations, warnings = reason_column(name, obs.logical_type, semantics[name], stats[name], nrows)
+        recommendations, warnings = reason_column(
+            name, obs.logical_type, semantics[name], stats[name], nrows, non_finite_count=profiles[name][2],
+        )
         if obs.logical_type == "temporal":
             warnings += temporal_gap_warnings(
                 obs.series, name, aligned_panel=name in panel_time_columns,

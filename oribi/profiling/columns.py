@@ -205,13 +205,14 @@ def _float_sample_deviation(sample: pd.Series) -> float:
 
 def profile_column(
     obs: ColumnObservation, row_count: int, top_k: int, include_quantiles: bool,
-) -> tuple[StatisticsContext, bool]:
-    """Return public statistics and the observed fractional-value signal."""
+) -> tuple[StatisticsContext, bool, int]:
+    """Return public statistics, the fractional-value signal and the non-finite count."""
     s = obs.series
     denom = row_count or 1
     non_null = s.dropna()
     values: dict[str, Any] = {}
     has_fractional_values = False
+    non_finite_count = 0
     if obs.logical_type == "numeric" and len(non_null):
         numeric_series = (
             cast(Any, non_null).sparse.to_dense()
@@ -232,6 +233,7 @@ def profile_column(
             # the finite subset so no warning is raised; infinities are simply
             # excluded rather than turning the whole statistic into NaN.
             finite = numeric[numeric.map(math.isfinite)]
+            non_finite_count = len(numeric) - len(finite)
             # Reductions run in float64: narrow dtypes overflow on intermediate
             # values. Squaring a float16 deviation from a large mean, or
             # interpolating between float16 quantiles, can yield inf/NaN even
@@ -339,4 +341,4 @@ def profile_column(
         distinct_rate=obs.distinct_count / denom,
         **values,
     )
-    return statistics, has_fractional_values
+    return statistics, has_fractional_values, non_finite_count
