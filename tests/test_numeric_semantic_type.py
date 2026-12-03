@@ -271,3 +271,12 @@ def test_housing_shaped_names_remain_conservative_about_opaque_totals():
 def test_long_opaque_numeric_columns_remain_unresolved():
     context = inspect(pd.DataFrame({"x1": range(100), "x2": np.linspace(-80, 80, 100)}))
     assert all(column.semantic.semantic_type is None for column in context.columns)
+
+
+@pytest.mark.parametrize("statistic", ["mean", "unsupported"])
+def test_coordinate_pair_does_not_use_a_conflicting_or_invalid_source_axis(statistic):
+    frame = pd.DataFrame({"latitude": [1, 2, 3], "longitude": [1, 2, 3]})
+    frame.attrs["oribi_summary_statistics"] = {"longitude": {"statistic": statistic}}
+    context = inspect(frame)
+    assert context.get_column("latitude").semantic.semantic_type is None
+    assert context.get_column("longitude").semantic.semantic_type is None

@@ -49,12 +49,15 @@ def _paired_axis(
     observations: Mapping[str, ColumnObservation],
     stats: Mapping[str, StatisticsContext],
     declared: Mapping[str, object],
+    summary_metadata: Mapping[str, object],
     axes: Mapping[tuple[str, tuple[str, ...]], list[str]],
 ) -> bool:
     other_axis = "longitude" if axis == "latitude" else "latitude"
     obs = observations[name]
     for other_name in axes.get((other_axis, prefix), []):
         other = observations[other_name]
+        if other_name in summary_metadata:
+            continue
         if other_name in declared and declared[other_name] != other_axis:
             continue
         if not _usable(other, stats[other_name]) or not _within_axis(other, other_axis):
@@ -170,7 +173,9 @@ def infer_numeric_types(
                 continue
             if not is_declared and (
                 axis_info is None
-                or not _paired_axis(name, meaning, axis_info[1], observations, stats, declared, axes)
+                or not _paired_axis(
+                    name, meaning, axis_info[1], observations, stats, declared, summary_metadata, axes,
+                )
             ):
                 continue
         if meaning == "summary_statistic" and obs.distinct_count < 3 and not from_source:
