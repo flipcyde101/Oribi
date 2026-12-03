@@ -14,9 +14,9 @@ _AXES = {"latitude": "latitude", "lat": "latitude", "longitude": "longitude", "l
 _AXIS_UNITS = {"deg", "degree", "degrees"}
 _CATEGORY_WORDS = {"category", "categories", "class", "code", "codes", "label", "labels", "tier"}
 _AXIS_QUALIFIERS = {
-    "accuracy", "avg", "average", "count", "counts", "delta", "diff", "difference", "error", "flag", "has",
-    "is", "max", "maximum", "mean", "median", "min", "minimum", "missing", "n", "num", "offset",
-    "precision", "std", "stdev", "var", "variance",
+    "accuracy", "avg", "average", "bias", "count", "counts", "delta", "diff", "difference", "err", "error",
+    "flag", "has", "is", "max", "maximum", "mean", "median", "min", "minimum", "missing", "n", "num", "offset",
+    "precision", "residual", "rmse", "sigma", "std", "stddev", "stdev", "var", "variance",
 }
 
 

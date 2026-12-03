@@ -378,7 +378,8 @@ def test_name_inference_preserves_roles_and_downstream_guidance(monkeypatch):
 
 
 @pytest.mark.parametrize("prefix", [
-    "error", "delta", "diff", "std", "var", "accuracy", "num", "n", "has", "is", "missing",
+    "error", "err", "residual", "bias", "sigma", "rmse", "delta", "diff", "std", "stddev", "var",
+    "accuracy", "num", "n", "has", "is", "missing",
 ])
 def test_qualified_axis_prefixes_do_not_create_coordinate_pairs(prefix):
     frame = pd.DataFrame({f"{prefix}_lat": [1, 2, 3, 4], f"{prefix}_lon": [1, 2, 3, 4]})
@@ -440,25 +441,32 @@ def test_type_labels_do_not_displace_another_columns_temporal_basis(monkeypatch)
     assert basis in candidate.to_context(max_chars=budget)
 
 
-def test_type_labels_do_not_displace_existing_value_details(monkeypatch):
-    import oribi.api as api
-
+def test_type_labels_take_priority_over_optional_values_within_the_budget():
     frame = pd.DataFrame({"a_count": [1, 2, 3, 4], "z_group": ["alpha", "beta", "alpha", "beta"]})
     candidate = inspect(frame)
-    with monkeypatch.context() as current:
-        current.setattr(api, "infer_numeric_types", lambda observations, stats, semantics, declared, summaries: semantics)
-        baseline = inspect(frame)
+    full = candidate.to_context(max_chars=8000, include_values=True)
     marker = 'Categories (all 2): "alpha" (2), "beta" (2)'
-    budget = next(size for size in range(100, 8000)
-                  if marker in baseline.to_context(max_chars=size, include_values=True))
-    assert marker in candidate.to_context(max_chars=budget, include_values=True)
+    assert marker in full
+    assert "semantic type: count" in full
+    without_values = "\n".join(line for line in full.splitlines() if not line.startswith("Categories ("))
+    compact = candidate.to_context(max_chars=len(without_values), include_values=True)
+    assert compact == without_values
+    assert "semantic type: count" in compact
+    assert marker not in compact
 
 
-def test_semantic_details_are_lower_priority_than_existing_optional_values():
+def test_semantic_details_follow_existing_evidence_and_precede_optional_values():
     from oribi.serialization.context import _OptionalText, _render_with_evidence
 
-    old = [[_OptionalText("role"), _OptionalText("sample", values=" existing values")]]
-    new = [[_OptionalText("role", semantic=" numeric type"), _OptionalText("sample", values=" existing values")]]
-    baseline = _render_with_evidence(old, 100)
-    assert baseline is not None
-    assert _render_with_evidence(new, len(baseline)) == baseline
+    sections = [[_OptionalText("role", evidence=" existing evidence", semantic=" numeric type"),
+                 _OptionalText("sample", values=" val")]]
+    expected = "role existing evidence numeric type\nsample"
+    assert _render_with_evidence(sections, len(expected)) == expected
+    assert _render_with_evidence(sections, len("role existing evidence\nsample")) == "role existing evidence\nsample"
+
+
+def test_name_only_summary_requires_three_distinct_values():
+    frame = pd.DataFrame({"median_income": [1, 2, 1, 2]})
+    assert inspect(frame).get_column("median_income").semantic.semantic_type is None
+    frame.attrs["oribi_semantic_types"] = {"median_income": "summary_statistic"}
+    assert inspect(frame).get_column("median_income").semantic.semantic_type == "summary_statistic"

@@ -36,7 +36,7 @@ def prioritize_warnings(warnings: Iterable[Warning]) -> list[Warning]:
 
 
 def _render_with_evidence(sections: Sequence[Sequence[_ContextLine]], max_chars: int) -> str | None:
-    """Allocate space to required text, evidence, then optional value details."""
+    """Allocate required text, existing evidence, type evidence, then values."""
     lines: list[_ContextLine] = []
     for section in sections:
         if lines:
@@ -63,14 +63,14 @@ def _render_with_evidence(sections: Sequence[Sequence[_ContextLine]], max_chars:
             if line.semantic:
                 semantic_lines.append((len(rendered), line.semantic))
             rendered.append(text)
-    for index, values in value_lines:
-        if len(values) <= available:
-            rendered[index] += values
-            available -= len(values)
     for index, semantic in semantic_lines:
         if len(semantic) <= available:
             rendered[index] += semantic
             available -= len(semantic)
+    for index, values in value_lines:
+        if len(values) <= available:
+            rendered[index] += values
+            available -= len(values)
     return "\n".join(rendered)
 
 
