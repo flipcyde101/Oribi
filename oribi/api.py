@@ -22,6 +22,7 @@ from .profiling.relationships import (
 from .profiling.temporal import temporal_gap_warnings
 from .reasoning.keys import detect_keys
 from .reasoning.metrics import infer_metrics
+from .reasoning.numeric_semantic import infer_numeric_types
 from .reasoning.rules import dataset_warnings, reason_column
 from .reasoning.semantic import infer_semantic
 from .reasoning.summaries import summary_recommendations
@@ -113,6 +114,7 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
     searches, cross-column relationship scans, or SQL metrics.
     Source declarations in ``df.attrs["oribi_summary_statistics"]`` can
     qualify aggregation guidance for numeric group summaries.
+    ``df.attrs["oribi_semantic_types"]`` can declare supported numeric meanings.
     """
     if options is None:
         options = ProfileOptions()
@@ -162,6 +164,10 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
         )
         for name, (statistics, has_fractional_values, _) in profiles.items()
     }
+    type_metadata = df.attrs.get("oribi_semantic_types", {})
+    if not isinstance(type_metadata, Mapping):
+        type_metadata = {}
+    semantics = infer_numeric_types(observations, stats, semantics, type_metadata)
     # Unparsed dates can represent the same instant in different forms, and
     # native Period columns represent calendar intervals rather than entity keys.
     structural_roles = {

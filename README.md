@@ -45,6 +45,7 @@ The capabilities in this section are implemented in the current release. Oribi r
 | Dataset | Row and column counts, duplicate rows when pandas can compare them, and index information |
 | Columns | Missingness, distinct counts, per-column cardinality, numeric summaries, categorical top values, and datetime bounds |
 | Semantic roles | Likely identifiers, measures, dimensions, categories, temporal fields, booleans, text, or unknown columns |
+| Numeric semantic types | Evidence-backed latitude, longitude, counts, identifiers, or summary statistics, independently of the broad role |
 | Keys and grain | Candidate single- and two-column keys, plus an estimate of what one row may represent |
 | Relationships | Observed value relationships within the same DataFrame |
 | Analytical metrics | Evidence-backed SQL metric definitions such as entity counts, additive totals, per-entity averages, and ratios |
@@ -52,6 +53,10 @@ The capabilities in this section are implemented in the current release. Oribi r
 | Warnings | Duplicate rows, missingness, non-unique identifiers, negative, non-finite, or highly skewed measures, high-cardinality categories and text, and possible gaps in regular datetime series |
 
 The `column.cardinality.constancy` field marks a column as constant when at least two non-missing observations share one value. A near-constant column has one value in at least 95% of non-missing rows and at least one exception. The evidence reports counts without including the dominant value. Ambiguous object equality and string-based counting fallbacks do not establish constancy.
+
+Numeric columns can also expose `column.semantic.semantic_type` and `semantic_type_evidence` without changing `column.semantic.role` or aggregation guidance. Supported types are `latitude`, `longitude`, `count`, `identifier`, and `summary_statistic`. Name and value-shape hints can support a type: for example, a pair of similarly named coordinate axes within their respective ranges, or a count name with non-negative whole values. The result is a hypothesis, not proof of units or business meaning. Validate it against the data source.
+
+To supply source knowledge for an opaque column, set `df.attrs["oribi_semantic_types"] = {"field_name": "count"}` before inspection. Declarations are restricted to the supported values above and still require compatible observed values. At least three values must be observed, no more than one quarter may be missing, the values must be finite, and at least two must differ. Count and identifier hints without a declaration need at least three distinct values; a few codes repeated across many rows are not enough. Named coordinate inference additionally needs a valid matching axis and at least three jointly observed rows. Unsupported declarations, conflicting signals, sparse data, and incompatible domains leave the type unresolved (`None`). Dictionary and JSON exports add these two fields to the semantic object; Markdown and compact context show the type when known.
 
 A dimension role is a current inference for reusable low-cardinality values, including some numeric columns. A temporal-gap warning is also current, and only when a datetime column supports a regular cadence. Oribi does not flag individual outlier rows.
 

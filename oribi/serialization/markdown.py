@@ -127,6 +127,8 @@ def to_markdown(context: Any, *, include_values: bool = False) -> str:
         f"- **{_md_column_name(column.name)}**: "
         f"{role_labels.get(column.semantic.role, column.semantic.role)} "
         f"({column.semantic.confidence:.0%} confidence)"
+        + (f" · semantic type: {column.semantic.semantic_type.replace('_', ' ')}"
+           if column.semantic.semantic_type else "")
         for column in sorted(context.columns, key=lambda item: item.name)
     )
 

@@ -199,6 +199,8 @@ def _column_role_lines(context: Any) -> list[_ContextLine]:
     for column in sorted(context.columns, key=lambda item: item.name):
         role = labels.get(column.semantic.role, column.semantic.role)
         line = f"- {_compact_column_label(column.name)}: {role} ({column.semantic.confidence:.0%} confidence)"
+        if column.semantic.semantic_type:
+            line += f" · semantic type: {column.semantic.semantic_type.replace('_', ' ')}"
         basis = next((
             evidence.statement for evidence in column.semantic.evidence
             if evidence.code in {"iso_temporal_values", "temporal_object_values"}
