@@ -14,9 +14,10 @@ _AXES = {"latitude": "latitude", "lat": "latitude", "longitude": "longitude", "l
 _AXIS_UNITS = {"deg", "degree", "degrees"}
 _CATEGORY_WORDS = {"category", "categories", "class", "code", "codes", "label", "labels", "tier"}
 _AXIS_QUALIFIERS = {
-    "accuracy", "avg", "average", "bias", "count", "counts", "delta", "diff", "difference", "err", "error",
-    "flag", "has", "is", "max", "maximum", "mean", "median", "min", "minimum", "missing", "n", "num", "offset",
-    "precision", "residual", "rmse", "sigma", "std", "stddev", "stdev", "var", "variance",
+    "accel", "acceleration", "accuracy", "angular", "avg", "average", "bias", "count", "counts", "d", "delta",
+    "diff", "difference", "err", "error", "flag", "has", "is", "max", "maximum", "mean", "median", "min",
+    "minimum", "missing", "n", "num", "offset", "precision", "rate", "residual", "rmse", "sd", "se", "sigma",
+    "speed", "std", "stddev", "stdev", "var", "variance", "vel", "velocity",
 }
 
 
@@ -24,7 +25,8 @@ def _axis(name: str) -> tuple[str, tuple[str, ...]] | None:
     words = column_name_words(name)
     if words and words[-1] in _AXIS_UNITS:
         words.pop()
-    if words and words[-1] in _AXES and _AXIS_QUALIFIERS.isdisjoint(words[:-1]):
+    if (words and words[-1] in _AXES and _AXIS_QUALIFIERS.isdisjoint(words[:-1])
+            and _named_summary_statistic(words, True) is None):
         return _AXES[words[-1]], tuple(words[:-1])
     return None
 

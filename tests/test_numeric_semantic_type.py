@@ -379,7 +379,8 @@ def test_name_inference_preserves_roles_and_downstream_guidance(monkeypatch):
 
 @pytest.mark.parametrize("prefix", [
     "error", "err", "residual", "bias", "sigma", "rmse", "delta", "diff", "std", "stddev", "var",
-    "accuracy", "num", "n", "has", "is", "missing",
+    "accuracy", "num", "n", "has", "is", "missing", "accel", "acceleration", "vel", "velocity",
+    "speed", "angular", "rate", "d", "sd", "se",
 ])
 def test_qualified_axis_prefixes_do_not_create_coordinate_pairs(prefix):
     frame = pd.DataFrame({f"{prefix}_lat": [1, 2, 3, 4], f"{prefix}_lon": [1, 2, 3, 4]})
@@ -470,3 +471,72 @@ def test_name_only_summary_requires_three_distinct_values():
     assert inspect(frame).get_column("median_income").semantic.semantic_type is None
     frame.attrs["oribi_semantic_types"] = {"median_income": "summary_statistic"}
     assert inspect(frame).get_column("median_income").semantic.semantic_type == "summary_statistic"
+
+
+@pytest.mark.parametrize("values", [[1, 2], [1, 2, 3, None, None]])
+def test_declared_count_requires_enough_observations_and_limited_missingness(values):
+    frame = pd.DataFrame({"item_count": values})
+    frame.attrs["oribi_semantic_types"] = {"item_count": "count"}
+    semantic = inspect(frame).get_column("item_count").semantic
+    assert semantic.semantic_type is None
+    assert {e.code for e in semantic.semantic_type_evidence} == {"semantic_type_insufficient"}
+
+
+def test_count_code_shape_uses_nonmissing_observation_count():
+    frame = pd.DataFrame({"item_count": [1, 2, 3, 1, 2, 3, 1, 2, None, None]})
+    semantic = inspect(frame).get_column("item_count").semantic
+    assert semantic.semantic_type == "count"
+    assert "semantic_type_name_hint" in {e.code for e in semantic.semantic_type_evidence}
+
+
+@pytest.mark.parametrize("unique,expected", [(5, None), (6, "identifier")])
+def test_repeated_code_distinct_value_boundary(unique, expected):
+    frame = pd.DataFrame({"state_id": list(range(unique)) * 3})
+    assert inspect(frame).get_column("state_id").semantic.semantic_type == expected
+
+
+def test_decimal_counts_accept_whole_nonnegative_values_and_reject_negative_values():
+    frame = pd.DataFrame({"item_count": [Decimal("1"), Decimal("2"), Decimal("3")]})
+    assert inspect(frame).get_column("item_count").semantic.semantic_type == "count"
+    frame["item_count"] = [Decimal("-1"), Decimal("2"), Decimal("3")]
+    frame.attrs["oribi_semantic_types"] = {"item_count": "count"}
+    semantic = inspect(frame).get_column("item_count").semantic
+    assert semantic.semantic_type is None
+    assert "semantic_type_incompatible" in {e.code for e in semantic.semantic_type_evidence}
+
+
+def test_decimal_coordinate_bounds_are_inclusive():
+    frame = pd.DataFrame({
+        "latitude": [Decimal("-90"), Decimal("0"), Decimal("90")],
+        "longitude": [Decimal("-180"), Decimal("0"), Decimal("180")],
+    })
+    context = inspect(frame)
+    assert context.get_column("latitude").semantic.semantic_type == "latitude"
+    assert context.get_column("longitude").semantic.semantic_type == "longitude"
+
+
+def test_percentile_abbreviation_with_summary_metadata_is_not_a_coordinate():
+    frame = pd.DataFrame({"p95_lat": [1.0, 2.0, 3.0], "p95_lon": [2.0, 3.0, 4.0]})
+    frame.attrs["oribi_summary_statistics"] = {"p95_lat": {"statistic": "percentile"}}
+    context = inspect(frame)
+    assert context.get_column("p95_lat").semantic.semantic_type == "summary_statistic"
+    assert context.get_column("p95_lon").semantic.semantic_type == "summary_statistic"
+    assert "semantic_type_declared" in {
+        e.code for e in context.get_column("p95_lat").semantic.semantic_type_evidence
+    }
+    assert "semantic_type_name_hint" in {
+        e.code for e in context.get_column("p95_lon").semantic.semantic_type_evidence
+    }
+
+
+@pytest.mark.parametrize("prefix", ["p95", "p99"])
+def test_percentile_axis_abbreviations_do_not_imply_coordinates(prefix):
+    frame = pd.DataFrame({f"{prefix}_lat": [1, 2, 3], f"{prefix}_lon": [1, 2, 3]})
+    context = inspect(frame)
+    assert all(context.get_column(name).semantic.semantic_type not in {"latitude", "longitude"}
+               for name in frame.columns)
+
+
+def test_compact_type_labels_explain_the_same_line_role_confidence():
+    rendered = inspect(pd.DataFrame({"item_count": [1, 2, 3, 4]})).to_context()
+    assert "role confidence is the percentage shown" in rendered

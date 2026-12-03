@@ -214,7 +214,7 @@ def _column_role_lines(context: Any) -> list[_ContextLine]:
             if evidence.code in {"iso_temporal_values", "temporal_object_values"}
         ), "")
         temporal_detail = f" · {basis}" if basis else ""
-        type_detail = f" · role confidence above; {semantic_type}" if semantic_type else ""
+        type_detail = f" · role confidence is the percentage shown; {semantic_type}" if semantic_type else ""
         if temporal_detail or type_detail:
             lines.append(_OptionalText(line, evidence=temporal_detail, semantic=type_detail))
         else:
