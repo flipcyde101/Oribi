@@ -13,9 +13,25 @@ _NON_ADDITIVE_TOKEN_PAIRS = {("unit", "price"), ("unit", "cost")}
 # hemispheres), and sums or component-wise means of positions carry no
 # spatial meaning.
 _COORDINATE_AXIS_TOKENS = {"latitude", "longitude", "lat", "lon", "lng"}
+# "temp" is left out because it often means temporary.
+_TEMPERATURE_TOKENS = {"temperature", "temperatures"}
+_TEMPERATURE_UNIT_TOKENS = {
+    "c", "celsius", "deg", "degree", "degrees", "f", "fahrenheit", "k", "kelvin",
+}
 
 
-def reason_column(name: str, logical_type: str, semantic: SemanticContext, stats: StatisticsContext, row_count: int, *, non_finite_count: int = 0) -> tuple[tuple[Recommendation, ...], tuple[Warning, ...]]:
+def _is_temperature_reading(words: list[str]) -> bool:
+    """Match names ending in "temperature", optionally followed by its unit."""
+    end = len(words)
+    while end and words[end - 1] in _TEMPERATURE_UNIT_TOKENS:
+        end -= 1
+    return end > 0 and words[end - 1] in _TEMPERATURE_TOKENS
+
+
+def reason_column(
+    name: str, logical_type: str, semantic: SemanticContext, stats: StatisticsContext, row_count: int,
+    *, summary_guidance: tuple[Recommendation, ...] = (), non_finite_count: int = 0,
+) -> tuple[tuple[Recommendation, ...], tuple[Warning, ...]]:
     """Build guidance with name-based qualifications for derived measures and balance snapshots."""
     recommendations: list[Recommendation] = []
     warnings: list[Warning] = []
@@ -41,8 +57,12 @@ def reason_column(name: str, logical_type: str, semantic: SemanticContext, stats
         pairs = tuple(zip(words, words[1:], strict=False))
         power_factor_hint = ("power", "factor") in pairs
         coordinate_axis_hint = bool(words) and words[-1] in _COORDINATE_AXIS_TOKENS
-        if (
+        temperature_hint = _is_temperature_reading(words)
+        if summary_guidance:
+            recommendations.extend(summary_guidance)
+        elif (
             power_factor_hint
+            or words == ["mean"]
             or "%" in name
             or not _NON_ADDITIVE_TOKENS.isdisjoint(words)
             or not _NON_ADDITIVE_TOKEN_PAIRS.isdisjoint(pairs)
@@ -64,6 +84,10 @@ def reason_column(name: str, logical_type: str, semantic: SemanticContext, stats
             evidence = (*semantic.evidence, Evidence("name_coordinate_hint", "The name refers to a geographic coordinate axis"))
             recommendations.append(Recommendation("SUM", "not_applicable", "Coordinate axes are positions rather than additive quantities, so a summed latitude or longitude has no spatial meaning.", evidence))
             recommendations.append(Recommendation("MEAN", "caution", "A component-wise mean is only a rough centroid for compact areas and is unreliable across the antimeridian; compute centroids with proper geospatial methods when one is needed.", evidence))
+        elif temperature_hint:
+            evidence = (*semantic.evidence, Evidence("name_temperature_hint", "The name refers to a temperature reading"))
+            recommendations.append(Recommendation("SUM", "not_applicable", "Temperature readings are intensive measurements, so adding them does not produce a meaningful temperature.", evidence))
+            recommendations.append(Recommendation("MEAN", "recommended", "MEAN is a reasonable starting point for a typical reading. Check the sampling intervals before treating it as an average over time.", evidence))
         elif words and words[-1] in {"balance", "balances"}:
             evidence = (*semantic.evidence, Evidence("name_balance_snapshot_hint", "The name suggests a balance snapshot rather than an additive flow"))
             recommendations.append(Recommendation("SUM", "caution", "Balance snapshots should not be summed across time. Summing across entities can be valid at a common as-of time after checking the entity grain.", evidence))
@@ -71,9 +95,10 @@ def reason_column(name: str, logical_type: str, semantic: SemanticContext, stats
         else:
             recommendations.append(Recommendation("SUM", "recommended", "SUM is a reasonable starting point for additive quantities to measure total volume across observations.", semantic.evidence))
             recommendations.append(Recommendation("MEAN", "recommended", "MEAN is a reasonable starting point for estimating typical values across observations when the distribution is relatively symmetric.", semantic.evidence))
-        recommendations.append(Recommendation("MEDIAN", "useful", "MEDIAN is useful for central tendency, especially when the distribution may be skewed or contain extreme values.", semantic.evidence))
-        recommendations.append(Recommendation("MIN", "valid", "MIN is valid for observing lower bounds across observations.", semantic.evidence))
-        recommendations.append(Recommendation("MAX", "valid", "MAX is valid for observing upper bounds across observations.", semantic.evidence))
+        if not summary_guidance:
+            recommendations.append(Recommendation("MEDIAN", "useful", "MEDIAN is useful for central tendency, especially when the distribution may be skewed or contain extreme values.", semantic.evidence))
+            recommendations.append(Recommendation("MIN", "valid", "MIN is valid for observing lower bounds across observations.", semantic.evidence))
+            recommendations.append(Recommendation("MAX", "valid", "MAX is valid for observing upper bounds across observations.", semantic.evidence))
         if non_finite_count:
             warnings.append(Warning("non_finite_measure_values", "medium", f"Non-finite values in {name}", f"{non_finite_count} non-finite values were observed in likely measure {name}.", (Evidence("non_finite_count", f"{non_finite_count} values are infinite or exceed the finite float range", {"non_finite_count": non_finite_count}),), "Finite summaries exclude these values, but they may still affect inferred SQL totals and other aggregates.", "Check the upstream calculation and decide how to handle these values before aggregating."))
         if stats.skewness is not None and abs(stats.skewness) >= 2:
@@ -85,9 +110,10 @@ def reason_column(name: str, logical_type: str, semantic: SemanticContext, stats
                 f"{name} has skewness {stats.skewness:.2f}.",
                 (Evidence("skewness", "Observed distribution is strongly skewed", {"skewness": stats.skewness}),),
                 f"The mean may be sensitive to a small number of {tail}.",
-                "Consider reporting the median alongside the mean.",
+                "Describe the skew across the reported groups." if summary_guidance
+                else "Consider reporting the median alongside the mean.",
             ))
-        if stats.negative_count and not coordinate_axis_hint:
+        if stats.negative_count and not (coordinate_axis_hint or temperature_hint):
             warnings.append(Warning("negative_measure_values", "low", f"Negative values in {name}", f"{stats.negative_count} negative values were observed in likely measure {name}.", (Evidence("negative_count", f"{stats.negative_count} values are below zero", {"negative_count": stats.negative_count}),), "Negative values may represent refunds, reversals, or data issues.", "Check domain meaning before filtering negative values."))
     elif semantic.role == "dimension" and not high_cardinality_text:
         recommendations.append(Recommendation(

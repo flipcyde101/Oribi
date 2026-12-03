@@ -1,5 +1,6 @@
 """Public inspection API and pipeline orchestration."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from numbers import Integral
 from typing import cast
@@ -23,6 +24,7 @@ from .reasoning.keys import detect_keys
 from .reasoning.metrics import infer_metrics
 from .reasoning.rules import dataset_warnings, reason_column
 from .reasoning.semantic import infer_semantic
+from .reasoning.summaries import summary_recommendations
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,8 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
     role inference for string or object columns preserves their stored values.
     Fallback distinct counts describe a column without qualifying it for key
     searches, cross-column relationship scans, or SQL metrics.
+    Source declarations in ``df.attrs["oribi_summary_statistics"]`` can
+    qualify aggregation guidance for numeric group summaries.
     """
     if options is None:
         options = ProfileOptions()
@@ -136,6 +140,10 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
         for name, obs in observations.items()
     }
     stats = {name: statistics for name, (statistics, _, _) in profiles.items()}
+    metadata = df.attrs.get("oribi_summary_statistics", {})
+    if not isinstance(metadata, Mapping):
+        metadata = {}
+    summary_specs = {name: spec for name, spec in metadata.items() if isinstance(spec, Mapping)}
     semantics = {
         name: infer_semantic(
             name,
@@ -150,6 +158,7 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
                 or observations[name].is_float
             ),
             date_evidence=observations[name].date_evidence,
+            declared_statistic=summary_specs.get(name, {}).get("statistic"),
         )
         for name, (statistics, has_fractional_values, _) in profiles.items()
     }
@@ -160,8 +169,10 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
         if observations[name].date_evidence is None
     }
     exact_distinct = {name: obs.distinct_count_exact for name, obs in observations.items()}
+    # Elapsed durations cannot identify rows, whichever dtype stores them.
+    key_names = [name for name in names if observations[name].logical_type != "duration"]
     key_candidates, grain = detect_keys(
-        df, names, stats, structural_roles,
+        df, key_names, stats, structural_roles,
         max_columns=options.max_key_columns, max_exact_rows=options.max_exact_rows,
         exact_distinct=exact_distinct,
     )
@@ -204,7 +215,11 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
     for name in names:
         obs = observations[name]
         recommendations, warnings = reason_column(
-            name, obs.logical_type, semantics[name], stats[name], nrows, non_finite_count=profiles[name][2],
+            name, obs.logical_type, semantics[name], stats[name], nrows,
+            summary_guidance=summary_recommendations(
+                semantics[name], summary_specs.get(name, {}), obs, observations,
+            ),
+            non_finite_count=profiles[name][2],
         )
         if obs.logical_type == "temporal":
             warnings += temporal_gap_warnings(
@@ -268,6 +283,7 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
         metric_grain_skip_reason=grain_facts.skip_reason,
         unchecked_measures=grain_facts.unchecked_measures,
         measure_pair_counts=grain_facts.measure_pair_counts,
+        entities_without_measure=grain_facts.entities_without_measure,
         has_unsupported_repeating_id=has_unsupported_repeating_id,
     )
     return DatasetContext(

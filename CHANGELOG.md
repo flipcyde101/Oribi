@@ -10,13 +10,29 @@ All notable changes to Oribi are recorded here.
 
 ### Fixed
 
+- Promote integer inputs before `SUM()` (`SUM(1.0 * ...)`) in inferred per-entity averages to avoid SQLite 64-bit integer overflow, and document plus disclose via caveat the `2**53` float64 precision trade-off when values or partial sums reach `2**53` on float64 engines such as SQLite. (#241)
+
+- Withhold additive totals for inferred or declared group statistics. Qualify descriptive group averages and recommend pooled means or extrema when supported by the source metadata and observed inputs. (#295)
+
+- Recognize object-backed Python and pandas timedeltas as durations, including columns with missing values, and exclude them from identifier guidance, entity metrics, and key inference like native timedeltas. (#272)
+
+- Disclose when a per-entity average counts identifiers with no observed measure on their rows. (#271)
+
+- Keep repeated Arrow-backed decimal amounts eligible for measure inference and total recommendations, matching object-backed Decimal amounts. (#276)
+
 - Warn on likely measures containing infinite values, and caveat their inferred metrics, because finite summaries exclude values that SQL aggregates may still include. (#278)
+
+- Preserve temporal roles for Python date objects under ID-like column names without changing object storage or creating entity keys. (#273)
+
+- Preserve numeric matrix samples as nested lists in opt-in dictionary and JSON exports, including single-element matrices and non-finite values normalized to null. (#274)
 
 - Withhold temporal-gap warnings when repeated event timestamps dominate cadence evidence, while keeping shared-gap detection for aligned panels. (#261)
 
 - Prefer an independently unique native timestamp over redundant timestamp composites when estimating grain, while retaining the composite candidates for diagnostics. (#260)
 
 - Withhold additive totals and refund caveats for explicit latitude and longitude columns, and qualify coordinate averages as rough component-wise centroids. (#259)
+
+- Withhold additive totals and negative-value cautions for columns explicitly named as temperature readings, while keeping their mean, median, and range guidance. (#270)
 
 - Withhold additive totals for power-factor columns and qualify simple averages as descriptive interval means. (#258)
 

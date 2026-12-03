@@ -7,6 +7,7 @@ from typing import Any, NamedTuple, SupportsInt
 
 from ..models.evidence import Warning
 from .aggregations import aggregation_conditions
+from .cardinality import format_uniqueness_ratio
 from .categories import format_categories
 
 
@@ -216,7 +217,7 @@ def _cardinality_lines(context: Any) -> list[_ContextLine]:
         if card.uniqueness_ratio is None:
             line += "; no observed values"
         else:
-            line += f" ({card.uniqueness_ratio:.0%} distinct values / non-missing rows)"
+            line += f" ({format_uniqueness_ratio(card.uniqueness_ratio, 0)} distinct values / non-missing rows)"
             line += f"; {card.observed_count:,} non-missing"
             line += f"; {card.missing_count:,} missing ({card.missing_rate:.0%})"
             line += f"; average {card.average_records_per_value:.2f} records/value"
@@ -299,6 +300,8 @@ def _metric_lines(context: Any) -> list[_ContextLine]:
             c == dedup_caveat
             or "was not checked for repeated higher-grain values" in c
             or "could not be checked for repeated higher-grain values" in c
+            or "confirm that each row represents a disjoint observation" in c
+            or "pre-sum float64 promotion" in c
             or c.startswith("Paired observation coverage for ")
         )]
         for caveat in required_caveats:
@@ -415,7 +418,7 @@ def to_context(context: Any, *, max_chars: int = 8000, include_values: bool = Fa
         fields.append(stats)
         operations = _format_aggregations(rec.operation for rec in aggregations)
         conditions = aggregation_conditions(aggregations, col.semantic.role)
-        aggregation_line = f"Aggregations: {operations}{conditions}"
+        aggregation_line = f"Aggregations: {operations}{' '.join(conditions.splitlines())}"
         agg_basis = list(dict.fromkeys(
             " ".join(evidence.statement.split())
             for rec in aggregations for evidence in rec.evidence

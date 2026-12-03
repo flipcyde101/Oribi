@@ -1,6 +1,35 @@
+import pandas as pd
 import pytest
 
 from oribi import ProfileOptions, inspect
+
+
+@pytest.mark.parametrize("name", ["pickup_date", "pickup_date_id", "pickupDateID", "pickup_date_key"])
+@pytest.mark.parametrize("nullable", [False, True])
+def test_python_date_values_keep_temporal_role_under_identifier_names(name, nullable):
+    from datetime import date
+
+    values = [date(2023, 1, 1), date(2022, 12, 31), date(2022, 10, 24), date(2022, 10, 25)]
+    frame = pd.DataFrame({name: pd.Series(values + ([None] if nullable else []), dtype=object)})
+    context = inspect(frame)
+    column = context.get_column(name)
+    assert column.semantic.role == "temporal"
+    assert "temporal_object_values" in {item.code for item in column.semantic.evidence}
+    assert column.dtype == "object"
+    assert frame[name].dtype == object
+    assert column.statistics.missing_count == int(nullable)
+    assert not any(key.kind == "single" for key in context.candidate_keys)
+
+
+def test_native_datetime_and_integer_ids_keep_their_roles():
+    frame = pd.DataFrame({
+        "pickup_date_id": pd.date_range("2023-01-01", periods=4),
+        "trip_id": [101, 102, 103, 104],
+    })
+    context = inspect(frame)
+    assert context.get_column("pickup_date_id").semantic.role == "temporal"
+    assert context.get_column("trip_id").semantic.role == "identifier"
+    assert [key.columns for key in context.candidate_keys if key.kind == "single"] == [("trip_id",)]
 
 
 def test_roles_have_evidence(sales_frame):
@@ -583,6 +612,46 @@ def test_id_like_duration_names_keep_ordinary_duration_semantics(name, sparse):
     assert column.relationships == elapsed.relationships
     assert context.candidate_keys == control.candidate_keys == ()
     assert context.grain == control.grain
+
+
+@pytest.mark.parametrize("missing", [None, float("nan"), "NaT"], ids=["none", "nan", "nat"])
+@pytest.mark.parametrize("scalar", ["python", "pandas"])
+def test_object_backed_durations_with_missing_values_match_native_durations(scalar, missing):
+    from datetime import timedelta
+
+    import pandas as pd
+
+    make = timedelta if scalar == "python" else pd.Timedelta
+    gap = pd.NaT if missing == "NaT" else missing
+    values = [make(seconds=506), make(seconds=379), gap, make(seconds=765)]
+    stored = pd.Series(values, dtype="object")
+    context = inspect(pd.DataFrame({"trip_duration_id": stored}))
+    native = inspect(pd.DataFrame({"trip_duration_id": pd.to_timedelta(stored)}))
+
+    column = context.get_column("trip_duration_id")
+    control = native.get_column("trip_duration_id")
+
+    assert column.dtype == "object"
+    assert column.logical_type == control.logical_type == "duration"
+    assert column.statistics.missing_count == control.statistics.missing_count == 1
+    assert column.semantic == control.semantic
+    assert column.semantic.role == "unknown"
+    assert column.recommendations == control.recommendations == ()
+    assert [w.code for w in column.warnings] == [w.code for w in control.warnings]
+    assert context.candidate_keys == native.candidate_keys == ()
+    assert context.grain == native.grain
+    assert context.metrics == native.metrics == ()
+
+
+def test_mixed_object_values_are_not_inferred_as_durations():
+    from datetime import timedelta
+
+    import pandas as pd
+
+    values = pd.Series([timedelta(seconds=1), "unknown", timedelta(seconds=2)], dtype="object")
+    context = inspect(pd.DataFrame({"elapsed": values}))
+
+    assert context.get_column("elapsed").logical_type == "unknown"
 
 
 def test_id_like_temporal_and_integer_controls_keep_expected_roles():

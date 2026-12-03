@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
+from functools import cached_property
+from importlib import import_module
 from numbers import Integral
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +32,14 @@ class ColumnObservation:
     fallback_counts: tuple[pd.Series, bool] | None = None
     is_decimal: bool = False
     is_float: bool = False
+    finite_count: int = 0
+
+    @cached_property
+    def positive_whole_counts(self) -> bool:
+        """Check a declared count column once, using its original numeric values."""
+        return 0 < self.finite_count == len(self.series) and all(
+            value > 0 and value == int(value) for value in self.series
+        )
 
 
 def _has_decimal_and_integer_values(values: pd.Series) -> bool:
@@ -77,7 +87,10 @@ class AnalysisSession:
             fallback_counts = (counts, original_values)
             distinct = len(counts)
         date_evidence = None
-        is_decimal = False
+        # Older pandas versions do not classify Arrow decimal dtypes as numeric.
+        is_decimal = isinstance(series.dtype, pd.ArrowDtype) and import_module(
+            "pyarrow.types"
+        ).is_decimal(series.dtype.pyarrow_dtype)
         is_float = False
         if pd.api.types.is_bool_dtype(series.dtype):
             logical = "boolean"
@@ -86,7 +99,7 @@ class AnalysisSession:
         elif getattr(series.dtype, "kind", None) == "m":
             # pandas can also classify sparse timedeltas as numeric.
             logical = "duration"
-        elif pd.api.types.is_numeric_dtype(series.dtype):
+        elif is_decimal or pd.api.types.is_numeric_dtype(series.dtype):
             logical = "numeric"
         elif isinstance(series.dtype, (pd.CategoricalDtype, pd.IntervalDtype)):
             # Native interval bins are grouping labels without a dtype conversion.
@@ -115,6 +128,9 @@ class AnalysisSession:
                 logical = "numeric"
             elif kind == "string":
                 logical = "text"
+            elif kind == "timedelta":
+                # Object-stored timedeltas are elapsed durations, not text labels.
+                logical = "duration"
             elif kind == "period":
                 # Object-stored Period values are calendar bins, not text labels.
                 logical = "unknown"

@@ -109,6 +109,27 @@ def test_arrow_decimal_quartiles_preserve_profile_values():
     pd.testing.assert_frame_equal(frame, original)
 
 
+def test_repeated_arrow_decimal_amounts_match_object_measures():
+    pa = pytest.importorskip("pyarrow")
+    dtype = pd.ArrowDtype(pa.decimal128(10, 2))
+    fares = [Decimal(value) for value in ("9.30", "7.90", "14.90", "9.30")]
+    arrow_frame = pd.DataFrame({"fare_amount": pd.Series([*fares, None], dtype=dtype)})
+    object_frame = pd.DataFrame({"fare_amount": pd.Series([*fares, None], dtype=object)})
+
+    arrow_context = inspect(arrow_frame)
+    object_context = inspect(object_frame)
+    arrow_column = arrow_context.get_column("fare_amount")
+    object_column = object_context.get_column("fare_amount")
+
+    assert arrow_column.semantic.role == object_column.semantic.role == "measure"
+    assert [metric.name for metric in arrow_context.metrics] == [
+        metric.name for metric in object_context.metrics
+    ] == ["total_fare_amount"]
+    assert arrow_column.dtype == str(dtype)
+    assert arrow_frame["fare_amount"].dtype == dtype
+    assert arrow_column.statistics.quantiles == object_column.statistics.quantiles
+
+
 def test_numeric_quantiles_without_finite_values_are_empty():
     frame = pd.DataFrame({"amount": [float("-inf"), float("inf"), None]})
     column = inspect(frame).get_column("amount")
@@ -527,6 +548,42 @@ def test_insufficient_finite_observations_with_infinities_and_nulls_omit_skewnes
     all_na_col = inspect(pd.DataFrame({"revenue": all_na})).get_column("revenue")
     assert all_na_col.statistics.skewness is None
     assert all(w.code != "high_skew" for w in all_na_col.warnings)
+
+
+def test_finite_float_rescaling_preserves_skewness_and_warning():
+    base = [10.0] * 8 + [15.0, 100.0]
+    baseline = inspect(pd.DataFrame({"concentration": base})).get_column("concentration")
+    assert baseline.statistics.skewness == pytest.approx(3.144579, rel=1e-5)
+    assert any(w.code == "high_skew" for w in baseline.warnings)
+
+    # Includes moderately small scales like 1e-10 where unscaled pandas .skew()
+    # rounds small intermediate moments to 0.0 instead of underflowing to NaN.
+    for scale in (1e-10, 1e-150, 1e150, 1e-250, 1e250):
+        frame = pd.DataFrame({"concentration": [value * scale for value in base]})
+        column = inspect(frame).get_column("concentration")
+        assert column.statistics.skewness == pytest.approx(baseline.statistics.skewness)
+        assert [w.code for w in column.warnings] == [w.code for w in baseline.warnings]
+
+    # Large common offsets relative to spread preserve skewness and warning too.
+    shifted = inspect(pd.DataFrame({"concentration": [1e9 + value for value in base]})).get_column(
+        "concentration"
+    )
+    assert shifted.statistics.skewness == pytest.approx(baseline.statistics.skewness, rel=1e-5)
+    assert [w.code for w in shifted.warnings] == [w.code for w in baseline.warnings]
+
+    # Constant, <3 finite, and symmetric controls remain unchanged at extreme scales.
+    for scale in (1e-10, 1e-150, 1e150):
+        const_col = inspect(pd.DataFrame({"x": [10.0 * scale] * 4})).get_column("x")
+        assert const_col.statistics.skewness is None
+        assert all(w.code != "high_skew" for w in const_col.warnings)
+
+        short_col = inspect(pd.DataFrame({"x": [10.0 * scale, 20.0 * scale, float("inf")]})).get_column("x")
+        assert short_col.statistics.skewness is None
+        assert all(w.code != "high_skew" for w in short_col.warnings)
+
+        sym_col = inspect(pd.DataFrame({"x": [n * scale for n in (1.0, 2.0, 3.0, 4.0, 5.0)]})).get_column("x")
+        assert sym_col.statistics.skewness == pytest.approx(0.0)
+        assert all(w.code != "high_skew" for w in sym_col.warnings)
 
 
 @pytest.mark.parametrize("values,mean", [([1, 2, 3, pd.NA], 2.0), ([1.5, 2.5, pd.NA], 2.0), ([1, 3.0, pd.NA], 2.0)])

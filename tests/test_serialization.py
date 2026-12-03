@@ -80,6 +80,29 @@ def test_compact_cardinality_describes_distinct_value_ratio(values, observed_cou
     )
 
 
+
+@pytest.mark.parametrize(
+    ("ratio", "compact", "markdown"),
+    [
+        (0, "0%", "0.0%"),
+        (0.0031, "0.31%", "0.31%"),
+        (0.000001, "<0.01%", "<0.01%"),
+        (0.0001, "0.01%", "0.01%"),
+        (0.67, "67%", "67.0%"),
+        (1, "100%", "100.0%"),
+    ],
+)
+def test_cardinality_renderers_keep_small_nonzero_ratios_visible(ratio, compact, markdown):
+    context = inspect(pd.DataFrame({"sample": [1, 1, 2, 2]}))
+    column = context.columns[0]
+    context = replace(
+        context,
+        columns=(replace(column, cardinality=replace(column.cardinality, uniqueness_ratio=ratio)),),
+    )
+    assert f"({compact} distinct values / non-missing rows)" in context.to_context()
+    assert f"({markdown} uniqueness)" in context.to_markdown()
+
+
 def test_compact_cardinality_preserves_no_observed_values():
     context = inspect(pd.DataFrame({"active": pd.array([None, None], dtype="boolean")}))
     card = context.columns[0].cardinality
@@ -87,6 +110,7 @@ def test_compact_cardinality_preserves_no_observed_values():
     assert card.observed_count == 0
     assert card.uniqueness_ratio is None
     assert "- active: 0 unique / 2 rows; no observed values" in context.to_context().splitlines()
+    assert "- Cardinality: no observed values across 2 rows" in context.to_markdown()
 
 
 def test_context_renderers_use_scannable_hierarchy_and_compact_columns(sales_frame):
@@ -744,7 +768,7 @@ def test_summary_reports_estimated_grain_for_empty_column_name():
 
 
 def test_summary_distinguishes_named_and_undetermined_grain():
-    named = inspect(pd.DataFrame({"row_id": [1, 2, 3, 4]}))
+    named = inspect(pd.DataFrame({"row_id": [10, 20, 30, 40]}))
     undetermined = inspect(pd.DataFrame({"region": ["east", "east", "west", "west"]}))
 
     assert "Likely grain: row_id (confidence " in named.summary()
@@ -752,7 +776,7 @@ def test_summary_distinguishes_named_and_undetermined_grain():
 
 
 def test_summary_reports_undetermined_grain_when_estimated_label_is_missing():
-    context = inspect(pd.DataFrame({"row_id": [1, 2, 3, 4]}))
+    context = inspect(pd.DataFrame({"row_id": [10, 20, 30, 40]}))
     assert context.grain is not None
     assert context.grain.status == "estimated"
     assert context.grain.columns == ("row_id",)
@@ -848,6 +872,21 @@ def _strict_json_loads(payload: str):
 def test_structured_samples_preserve_numeric_vector_shape(sample, expected):
     context = inspect(pd.DataFrame({"payload": [sample]}))
 
+    exported = context.to_dict(include_values=True)
+    assert exported["columns"][0]["statistics"]["top_values"] == [[expected, 1]]
+    assert _strict_json_loads(context.to_json(include_values=True)) == exported
+    assert context.to_dict()["columns"][0]["statistics"]["top_values"] == []
+    assert _strict_json_loads(context.to_json()) == context.to_dict()
+
+
+@pytest.mark.parametrize("sample,expected", [
+    ([np.array([[1, 2], [3, 4]]), np.array([[7]])], [[[1, 2], [3, 4]], [[7]]]),
+    (np.array([[np.nan, np.inf], [-np.inf, 1.5]]), [[None, None], [None, 1.5]]),
+    (np.empty((2, 0), dtype=float), [[], []]),
+    (np.array([[2**64 - 1]], dtype=np.uint64), [[2**64 - 1]]),
+])
+def test_structured_samples_preserve_numeric_matrix_shape(sample, expected):
+    context = inspect(pd.DataFrame({"payload": [sample]}))
     exported = context.to_dict(include_values=True)
     assert exported["columns"][0]["statistics"]["top_values"] == [[expected, 1]]
     assert _strict_json_loads(context.to_json(include_values=True)) == exported
