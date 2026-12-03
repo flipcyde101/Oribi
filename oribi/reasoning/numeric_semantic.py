@@ -13,13 +13,18 @@ _SUMMARY_STATS = {"mean", "median", "percentile", "min", "max"}
 _AXES = {"latitude": "latitude", "lat": "latitude", "longitude": "longitude", "lon": "longitude", "lng": "longitude"}
 _AXIS_UNITS = {"deg", "degree", "degrees"}
 _CATEGORY_WORDS = {"category", "categories", "class", "code", "codes", "label", "labels", "tier"}
+_AXIS_QUALIFIERS = {
+    "accuracy", "avg", "average", "count", "counts", "delta", "diff", "difference", "error", "flag", "has",
+    "is", "max", "maximum", "mean", "median", "min", "minimum", "missing", "n", "num", "offset",
+    "precision", "std", "stdev", "var", "variance",
+}
 
 
 def _axis(name: str) -> tuple[str, tuple[str, ...]] | None:
     words = column_name_words(name)
     if words and words[-1] in _AXIS_UNITS:
         words.pop()
-    if words and words[-1] in _AXES:
+    if words and words[-1] in _AXES and _AXIS_QUALIFIERS.isdisjoint(words[:-1]):
         return _AXES[words[-1]], tuple(words[:-1])
     return None
 
@@ -49,6 +54,11 @@ def _within_axis(obs: ColumnObservation, axis: str) -> bool:
     return all(-limit <= value <= limit for value in obs.series.dropna())
 
 
+def _code_like(obs: ColumnObservation, stats: StatisticsContext) -> bool:
+    observed = len(obs.series) - stats.missing_count
+    return obs.distinct_count <= 5 and observed >= 3 * obs.distinct_count
+
+
 def _paired_axis(
     name: str,
     axis: str,
@@ -68,6 +78,8 @@ def _paired_axis(
         if other_name in declared and declared[other_name] != other_axis:
             continue
         if not _usable(other, stats[other_name]) or not _within_axis(other, other_axis):
+            continue
+        if other_name not in declared and (other.distinct_count < 3 or _code_like(other, stats[other_name])):
             continue
         if int((obs.series.notna() & other.series.notna()).sum()) >= 3:
             return True
@@ -114,7 +126,9 @@ def infer_numeric_types(
         signals: set[str] = set()
         if axis_info:
             signals.add(axis_info[0])
-        if words[-1:] in (["count"], ["counts"]) or words == ["population"]:
+        source_summary = summary_declared or (is_declared and declaration == "summary_statistic")
+        summary_of_count = source_summary and _named_summary_statistic(words, True) is not None
+        if (words[-1:] in (["count"], ["counts"]) or words == ["population"]) and not summary_of_count:
             signals.add("count")
         if words[-1:] == ["id"] or (len(words) >= 2 and words[-1] == "key"):
             signals.add("identifier")
@@ -154,10 +168,8 @@ def infer_numeric_types(
             continue
         if not from_source and words and words[-1] in _CATEGORY_WORDS:
             continue
-        observed = len(obs.series) - stats[name].missing_count
-        code_like = obs.distinct_count <= 5 and observed >= 3 * obs.distinct_count
         if meaning in {"count", "identifier"}:
-            if not is_declared and (code_like or obs.distinct_count < 3):
+            if not is_declared and (_code_like(obs, stats[name]) or obs.distinct_count < 3):
                 continue
             if stats[name].negative_count or not all(value == int(value) for value in obs.series.dropna()):
                 if is_declared:
@@ -174,6 +186,8 @@ def infer_numeric_types(
                 continue
             if not is_declared and (
                 axis_info is None
+                or obs.distinct_count < 3
+                or _code_like(obs, stats[name])
                 or not _paired_axis(
                     name, meaning, axis_info[1], observations, stats, declared, summary_metadata, axes,
                 )

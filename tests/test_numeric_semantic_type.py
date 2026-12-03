@@ -375,3 +375,90 @@ def test_name_inference_preserves_roles_and_downstream_guidance(monkeypatch):
     assert (result.metrics, result.grain, result.candidate_keys, result.relationships) == (
         baseline.metrics, baseline.grain, baseline.candidate_keys, baseline.relationships,
     )
+
+
+@pytest.mark.parametrize("prefix", [
+    "error", "delta", "diff", "std", "var", "accuracy", "num", "n", "has", "is", "missing",
+])
+def test_qualified_axis_prefixes_do_not_create_coordinate_pairs(prefix):
+    frame = pd.DataFrame({f"{prefix}_lat": [1, 2, 3, 4], f"{prefix}_lon": [1, 2, 3, 4]})
+    context = inspect(frame)
+    assert all(context.get_column(name).semantic.semantic_type is None for name in frame.columns)
+
+
+@pytest.mark.parametrize("latitudes,longitudes", [
+    ([0, 1] * 20, [0, 1] * 20),
+    (list(range(20)), [0, 1] * 10),
+    ([0, 1, 2, 3] * 5, [0, 1, 2, 3] * 5),
+])
+def test_binary_or_repeated_code_axis_cannot_support_a_coordinate_pair(latitudes, longitudes):
+    frame = pd.DataFrame({"lat": latitudes, "lon": longitudes})
+    context = inspect(frame)
+    assert context.get_column("lat").semantic.semantic_type is None
+    assert context.get_column("lon").semantic.semantic_type is None
+
+
+def test_coordinate_source_metadata_can_override_a_code_shape_guard():
+    frame = pd.DataFrame({"lat": [0, 1] * 20, "lon": [0, 1] * 20})
+    frame.attrs["oribi_semantic_types"] = {"lat": "latitude", "lon": "longitude"}
+    context = inspect(frame)
+    assert context.get_column("lat").semantic.semantic_type == "latitude"
+    assert context.get_column("lon").semantic.semantic_type == "longitude"
+
+
+@pytest.mark.parametrize("attribute", ["oribi_semantic_types", "oribi_summary_statistics"])
+def test_explicit_summary_of_count_describes_the_result(attribute):
+    frame = pd.DataFrame({"avg_item_count": [1.5, 2.5, 3.5]})
+    frame.attrs[attribute] = {"avg_item_count": (
+        "summary_statistic" if attribute == "oribi_semantic_types" else {"statistic": "mean"}
+    )}
+    semantic = inspect(frame).get_column("avg_item_count").semantic
+    assert semantic.semantic_type == "summary_statistic"
+    assert "semantic_type_declared" in {e.code for e in semantic.semantic_type_evidence}
+
+
+def test_explicit_summary_of_latitude_is_not_a_coordinate():
+    frame = pd.DataFrame({"mean_latitude": [1.0, 2.0, 3.0]})
+    frame.attrs["oribi_summary_statistics"] = {"mean_latitude": {"statistic": "mean"}}
+    assert inspect(frame).get_column("mean_latitude").semantic.semantic_type == "summary_statistic"
+
+
+def test_type_labels_do_not_displace_another_columns_temporal_basis(monkeypatch):
+    import oribi.api as api
+
+    frame = pd.DataFrame({
+        "a_count": [1, 2, 3, 4],
+        "date": ["2024-01-01", "2024-01-02", "2024-01-03", "2024-01-04"],
+    })
+    candidate = inspect(frame)
+    with monkeypatch.context() as current:
+        current.setattr(api, "infer_numeric_types", lambda observations, stats, semantics, declared, summaries: semantics)
+        baseline = inspect(frame)
+    basis = next(e.statement for e in baseline.get_column("date").semantic.evidence
+                 if e.code == "iso_temporal_values")
+    budget = next(size for size in range(100, 8000) if basis in baseline.to_context(max_chars=size))
+    assert basis in candidate.to_context(max_chars=budget)
+
+
+def test_type_labels_do_not_displace_existing_value_details(monkeypatch):
+    import oribi.api as api
+
+    frame = pd.DataFrame({"a_count": [1, 2, 3, 4], "z_group": ["alpha", "beta", "alpha", "beta"]})
+    candidate = inspect(frame)
+    with monkeypatch.context() as current:
+        current.setattr(api, "infer_numeric_types", lambda observations, stats, semantics, declared, summaries: semantics)
+        baseline = inspect(frame)
+    marker = 'Categories (all 2): "alpha" (2), "beta" (2)'
+    budget = next(size for size in range(100, 8000)
+                  if marker in baseline.to_context(max_chars=size, include_values=True))
+    assert marker in candidate.to_context(max_chars=budget, include_values=True)
+
+
+def test_semantic_details_are_lower_priority_than_existing_optional_values():
+    from oribi.serialization.context import _OptionalText, _render_with_evidence
+
+    old = [[_OptionalText("role"), _OptionalText("sample", values=" existing values")]]
+    new = [[_OptionalText("role", semantic=" numeric type"), _OptionalText("sample", values=" existing values")]]
+    baseline = _render_with_evidence(old, 100)
+    assert baseline is not None
+    assert _render_with_evidence(new, len(baseline)) == baseline

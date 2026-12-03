@@ -16,6 +16,7 @@ class _OptionalText(NamedTuple):
     text: str
     evidence: str = ""
     values: str = ""
+    semantic: str = ""
 
 
 _ContextLine = str | _OptionalText
@@ -48,6 +49,7 @@ def _render_with_evidence(sections: Sequence[Sequence[_ContextLine]], max_chars:
 
     rendered: list[str] = []
     value_lines: list[tuple[int, str]] = []
+    semantic_lines: list[tuple[int, str]] = []
     for line in lines:
         if isinstance(line, str):
             rendered.append(line)
@@ -58,11 +60,17 @@ def _render_with_evidence(sections: Sequence[Sequence[_ContextLine]], max_chars:
                 available -= len(line.evidence)
             if line.values:
                 value_lines.append((len(rendered), line.values))
+            if line.semantic:
+                semantic_lines.append((len(rendered), line.semantic))
             rendered.append(text)
     for index, values in value_lines:
         if len(values) <= available:
             rendered[index] += values
             available -= len(values)
+    for index, semantic in semantic_lines:
+        if len(semantic) <= available:
+            rendered[index] += semantic
+            available -= len(semantic)
     return "\n".join(rendered)
 
 
@@ -207,10 +215,8 @@ def _column_role_lines(context: Any) -> list[_ContextLine]:
         ), "")
         temporal_detail = f" · {basis}" if basis else ""
         type_detail = f" · role confidence above; {semantic_type}" if semantic_type else ""
-        if temporal_detail:
-            lines.append(_OptionalText(line, evidence=temporal_detail, values=type_detail))
-        elif type_detail:
-            lines.append(_OptionalText(line, evidence=type_detail))
+        if temporal_detail or type_detail:
+            lines.append(_OptionalText(line, evidence=temporal_detail, semantic=type_detail))
         else:
             lines.append(line)
     return lines if len(lines) > 1 else []
