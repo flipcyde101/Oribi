@@ -167,7 +167,7 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
     type_metadata = df.attrs.get("oribi_semantic_types", {})
     if not isinstance(type_metadata, Mapping):
         type_metadata = {}
-    semantics = infer_numeric_types(observations, stats, semantics, type_metadata)
+    semantics = infer_numeric_types(observations, stats, semantics, type_metadata, metadata)
     # Unparsed dates can represent the same instant in different forms, and
     # native Period columns represent calendar intervals rather than entity keys.
     structural_roles = {

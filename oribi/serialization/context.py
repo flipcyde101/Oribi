@@ -9,6 +9,7 @@ from ..models.evidence import Warning
 from .aggregations import aggregation_conditions
 from .cardinality import format_uniqueness_ratio
 from .categories import format_categories
+from .semantic_type import describe_semantic_type
 
 
 class _OptionalText(NamedTuple):
@@ -198,14 +199,15 @@ def _column_role_lines(context: Any) -> list[_ContextLine]:
     lines: list[_ContextLine] = ["COLUMN ROLES"]
     for column in sorted(context.columns, key=lambda item: item.name):
         role = labels.get(column.semantic.role, column.semantic.role)
-        line = f"- {_compact_column_label(column.name)}: {role} ({column.semantic.confidence:.0%} confidence)"
-        if column.semantic.semantic_type:
-            line += f" · semantic type: {column.semantic.semantic_type.replace('_', ' ')}"
+        semantic_type = describe_semantic_type(column.semantic)
+        confidence = "role confidence" if semantic_type else "confidence"
+        line = f"- {_compact_column_label(column.name)}: {role} ({column.semantic.confidence:.0%} {confidence})"
         basis = next((
             evidence.statement for evidence in column.semantic.evidence
             if evidence.code in {"iso_temporal_values", "temporal_object_values"}
         ), "")
-        lines.append(_OptionalText(line, evidence=f" · {basis}") if basis else line)
+        details = (f" · {semantic_type}" if semantic_type else "") + (f" · {basis}" if basis else "")
+        lines.append(_OptionalText(line, evidence=details) if details else line)
     return lines if len(lines) > 1 else []
 
 

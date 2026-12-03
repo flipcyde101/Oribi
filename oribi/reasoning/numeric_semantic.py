@@ -6,9 +6,10 @@ from dataclasses import replace
 from ..models.evidence import Evidence, SemanticContext
 from ..models.profile import StatisticsContext
 from ..profiling.observations import ColumnObservation
-from .semantic import column_name_words
+from .semantic import _named_summary_statistic, column_name_words
 
 _TYPES = {"latitude", "longitude", "count", "identifier", "summary_statistic"}
+_SUMMARY_STATS = {"mean", "median", "percentile", "min", "max"}
 _AXES = {"latitude": "latitude", "lat": "latitude", "longitude": "longitude", "lon": "longitude", "lng": "longitude"}
 _AXIS_UNITS = {"deg", "degree", "degrees"}
 _CATEGORY_WORDS = {"category", "categories", "class", "code", "codes", "label", "labels", "tier"}
@@ -36,9 +37,9 @@ def _usable(obs: ColumnObservation, stats: StatisticsContext) -> bool:
     )
 
 
-def _within_axis(stats: StatisticsContext, axis: str) -> bool:
+def _within_axis(obs: ColumnObservation, axis: str) -> bool:
     limit = 90 if axis == "latitude" else 180
-    return stats.minimum is not None and stats.maximum is not None and -limit <= stats.minimum <= stats.maximum <= limit
+    return all(-limit <= value <= limit for value in obs.series.dropna())
 
 
 def _paired_axis(
@@ -56,7 +57,7 @@ def _paired_axis(
         other = observations[other_name]
         if other_name in declared and declared[other_name] != other_axis:
             continue
-        if not _usable(other, stats[other_name]) or not _within_axis(stats[other_name], other_axis):
+        if not _usable(other, stats[other_name]) or not _within_axis(other, other_axis):
             continue
         if int((obs.series.notna() & other.series.notna()).sum()) >= 3:
             return True
@@ -68,6 +69,7 @@ def infer_numeric_types(
     stats: Mapping[str, StatisticsContext],
     semantics: Mapping[str, SemanticContext],
     declared: Mapping[str, object],
+    summary_metadata: Mapping[str, object],
 ) -> dict[str, SemanticContext]:
     result = dict(semantics)
     axes: dict[tuple[str, tuple[str, ...]], list[str]] = {}
@@ -76,7 +78,26 @@ def infer_numeric_types(
         if axis_info:
             axes.setdefault(axis_info, []).append(name)
     for name, obs in observations.items():
+        is_declared = name in declared
+        declaration = declared.get(name)
+        if is_declared and (not isinstance(declaration, str) or declaration not in _TYPES):
+            result[name] = replace(semantics[name], semantic_type_evidence=(
+                Evidence("semantic_type_unsupported", "Source semantic type is unsupported"),
+            ))
+            continue
+        summary_declared = name in summary_metadata
+        summary_spec = summary_metadata.get(name)
+        statistic = summary_spec.get("statistic") if isinstance(summary_spec, Mapping) else None
+        if summary_declared and (not isinstance(statistic, str) or statistic not in _SUMMARY_STATS):
+            result[name] = replace(semantics[name], semantic_type_evidence=(
+                Evidence("semantic_type_unsupported", "Source summary statistic is unsupported"),
+            ))
+            continue
         if obs.logical_type != "numeric":
+            if is_declared or summary_declared:
+                result[name] = replace(semantics[name], semantic_type_evidence=(
+                    Evidence("semantic_type_incompatible", "Source semantic type requires numeric values"),
+                ))
             continue
         words = column_name_words(name)
         word_set = set(words)
@@ -89,51 +110,71 @@ def infer_numeric_types(
         if "id" in word_set or (len(words) >= 2 and words[-1] == "key"):
             signals.add("identifier")
         summary = next((item for item in semantics[name].evidence if item.code == "summary_statistic"), None)
-        if summary:
+        # A label may describe the subject being measured rather than the
+        # result, as in mean_class_size. Keep the existing role unchanged.
+        qualified_summary = (
+            len(words) >= 3
+            and words[0] in {"avg", "average", "mean", "median"}
+            and any(word in _CATEGORY_WORDS for word in words[1:-1])
+            and words[-1] not in _CATEGORY_WORDS
+            and _named_summary_statistic([words[0], words[-1]], False) is not None
+        )
+        if summary or qualified_summary or summary_declared:
             signals.add("summary_statistic")
 
-        is_declared = name in declared
-        declaration = declared.get(name)
         if is_declared:
-            if not isinstance(declaration, str) or declaration not in _TYPES:
-                result[name] = replace(semantics[name], semantic_type_evidence=(
-                    Evidence("semantic_type_unsupported", "Source semantic type is unsupported"),
-                ))
-                continue
+            assert isinstance(declaration, str)
             signals.add(declaration)
         if len(signals) > 1:
             result[name] = replace(semantics[name], semantic_type_evidence=(
                 Evidence("semantic_type_conflict", "Signals for numeric meaning conflict"),
             ))
             continue
-        if len(signals) != 1 or not _usable(obs, stats[name]):
+        if len(signals) != 1:
             continue
         meaning = next(iter(signals))
-        if word_set & _CATEGORY_WORDS:
+        from_source = is_declared or (
+            meaning == "summary_statistic" and (
+                summary_declared or (summary is not None and summary.details.get("declared") is True)
+            )
+        )
+        if not _usable(obs, stats[name]):
+            if from_source:
+                result[name] = replace(semantics[name], semantic_type_evidence=(
+                    Evidence("semantic_type_insufficient", "Too few compatible observations to support the declared type"),
+                ))
+            continue
+        if not from_source and words and words[-1] in _CATEGORY_WORDS:
             continue
         if not is_declared and meaning == "count" and words[-1:] not in (["count"], ["counts"], ["population"]):
             continue
         if not is_declared and meaning == "identifier" and words[-1:] not in (["id"], ["key"]):
             continue
-        code_like = len(obs.series) >= 20 and obs.distinct_count <= 3 and obs.distinct_count / len(obs.series) <= .15
+        observed = len(obs.series) - stats[name].missing_count
+        code_like = observed >= 20 and obs.distinct_count <= 5 and obs.distinct_count / observed <= .15
         if meaning in {"count", "identifier"}:
             if not is_declared and (code_like or obs.distinct_count < 3):
                 continue
             if stats[name].negative_count or not all(value == int(value) for value in obs.series.dropna()):
+                if is_declared:
+                    result[name] = replace(semantics[name], semantic_type_evidence=(
+                        Evidence("semantic_type_incompatible", "Declared type requires non-negative whole values"),
+                    ))
                 continue
         if meaning in {"latitude", "longitude"}:
-            if not _within_axis(stats[name], meaning):
+            if not _within_axis(obs, meaning):
+                if is_declared:
+                    result[name] = replace(semantics[name], semantic_type_evidence=(
+                        Evidence("semantic_type_incompatible", "Declared axis has out-of-range values"),
+                    ))
                 continue
             if not is_declared and (
                 axis_info is None
                 or not _paired_axis(name, meaning, axis_info[1], observations, stats, declared, axes)
             ):
                 continue
-        if meaning == "summary_statistic" and obs.distinct_count < 3 and not is_declared:
+        if meaning == "summary_statistic" and obs.distinct_count < 3 and not from_source:
             continue
-        from_source = is_declared or (
-            meaning == "summary_statistic" and summary is not None and summary.details.get("declared") is True
-        )
         basis = (
             Evidence("semantic_type_declared", "Source metadata declares this numeric meaning")
             if from_source else

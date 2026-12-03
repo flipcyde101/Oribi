@@ -155,3 +155,119 @@ def test_conflicting_summary_declarations_do_not_get_a_numeric_type():
     frame.attrs["oribi_summary_statistics"] = {"x": {"statistic": "mean"}}
     frame.attrs["oribi_semantic_types"] = {"x": "count"}
     assert inspect(frame).get_column("x").semantic.semantic_type is None
+
+
+def test_qualifying_label_words_do_not_override_explicit_or_quantitative_types():
+    frame = pd.DataFrame({name: [1, 2, 3, 4] for name in (
+        "product_code", "class_count", "error_code_count", "mean_class_size", "category_code",
+    )})
+    original = inspect(frame)
+    frame.attrs["oribi_semantic_types"] = {"product_code": "identifier", "class_count": "count"}
+    context = inspect(frame)
+    expected = {
+        "product_code": "identifier", "class_count": "count", "error_code_count": "count",
+        "mean_class_size": "summary_statistic", "category_code": None,
+    }
+    for name, meaning in expected.items():
+        actual = context.get_column(name)
+        previous = original.get_column(name)
+        assert actual.semantic.semantic_type == meaning
+        assert (actual.semantic.role, actual.semantic.confidence, actual.semantic.evidence) == (
+            previous.semantic.role, previous.semantic.confidence, previous.semantic.evidence,
+        )
+        assert actual.recommendations == previous.recommendations
+    assert context.metrics == original.metrics
+
+
+def test_summary_source_declarations_allow_two_distinct_observations():
+    frame = pd.DataFrame({"x": [3, 4, 3]})
+    frame.attrs["oribi_summary_statistics"] = {"x": {"statistic": "mean"}}
+    semantic = inspect(frame).get_column("x").semantic
+    assert semantic.semantic_type == "summary_statistic"
+    assert "semantic_type_declared" in {e.code for e in semantic.semantic_type_evidence}
+
+
+def test_four_repeated_codes_are_not_name_only_counts_or_identifiers():
+    frame = pd.DataFrame({name: [0, 1, 2, 3] * 10 for name in ("state_count", "state_id", "state_key")})
+    context = inspect(frame)
+    assert all(context.get_column(name).semantic.semantic_type is None for name in frame.columns)
+    frame.attrs["oribi_semantic_types"] = {"state_id": "identifier"}
+    assert inspect(frame).get_column("state_id").semantic.semantic_type == "identifier"
+
+
+def test_rendered_types_distinguish_declarations_hints_and_conflicts():
+    frame = pd.DataFrame({name: [1, 2, 3, 4] for name in ("item_count", "field", "event_count_id")})
+    frame.attrs["oribi_semantic_types"] = {"field": "count"}
+    context = inspect(frame)
+    for rendered in (context.to_markdown(), context.to_context()):
+        assert "semantic type: count (name hint)" in rendered
+        assert "semantic type: count (declared)" in rendered
+        assert "semantic type unresolved (conflicting signals)" in rendered
+        assert "role confidence" in rendered
+
+
+def test_incompatible_declarations_report_rejection_evidence():
+    frame = pd.DataFrame({"invalid_count": [-1, 1, 2], "word": ["a", "b", "c"]})
+    frame.attrs["oribi_semantic_types"] = {"invalid_count": "count", "word": "count"}
+    context = inspect(frame)
+    for name in frame.columns:
+        semantic = context.get_column(name).semantic
+        assert semantic.semantic_type is None
+        assert "semantic_type_incompatible" in {e.code for e in semantic.semantic_type_evidence}
+
+
+def test_decimal_latitude_outside_bounds_is_not_rounded_into_range():
+    frame = pd.DataFrame({
+        "latitude": [Decimal("0"), Decimal("1"), Decimal("90.0000000000000001")],
+        "longitude": [Decimal("0"), Decimal("1"), Decimal("2")],
+    })
+    context = inspect(frame)
+    assert context.get_column("latitude").semantic.semantic_type is None
+    assert context.get_column("longitude").semantic.semantic_type is None
+
+
+def test_invalid_summary_metadata_does_not_validate_an_explicit_type():
+    frame = pd.DataFrame({"x": [1, 2, 3]})
+    frame.attrs["oribi_summary_statistics"] = {"x": {"statistic": "unsupported"}}
+    frame.attrs["oribi_semantic_types"] = {"x": "count"}
+    semantic = inspect(frame).get_column("x").semantic
+    assert semantic.semantic_type is None
+    assert "semantic_type_unsupported" in {e.code for e in semantic.semantic_type_evidence}
+
+
+def test_conflicting_summary_declaration_is_detected_before_support_thresholds():
+    frame = pd.DataFrame({"x": [1, 2, 1]})
+    frame.attrs["oribi_summary_statistics"] = {"x": {"statistic": "mean"}}
+    frame.attrs["oribi_semantic_types"] = {"x": "count"}
+    semantic = inspect(frame).get_column("x").semantic
+    assert semantic.semantic_type is None
+    assert "semantic_type_conflict" in {e.code for e in semantic.semantic_type_evidence}
+
+
+def test_non_mapping_type_metadata_is_ignored():
+    frame = pd.DataFrame({"item_count": [1, 2, 3]})
+    frame.attrs["oribi_semantic_types"] = ["count"]
+    assert inspect(frame).get_column("item_count").semantic.semantic_type == "count"
+
+
+def test_housing_shaped_names_remain_conservative_about_opaque_totals():
+    frame = pd.DataFrame({
+        "latitude": [34.0, 35.0, 36.0, 37.0],
+        "longitude": [-120.0, -121.0, -122.0, -123.0],
+        "population": [100, 200, 300, 400],
+        "households": [50, 60, 70, 80],
+        "total_rooms": [100, 200, 300, 400],
+        "median_income": [1.1, 2.2, 3.3, 4.4],
+    })
+    context = inspect(frame)
+    assert context.get_column("latitude").semantic.semantic_type == "latitude"
+    assert context.get_column("longitude").semantic.semantic_type == "longitude"
+    assert context.get_column("population").semantic.semantic_type == "count"
+    assert context.get_column("median_income").semantic.semantic_type == "summary_statistic"
+    assert context.get_column("households").semantic.semantic_type is None
+    assert context.get_column("total_rooms").semantic.semantic_type is None
+
+
+def test_long_opaque_numeric_columns_remain_unresolved():
+    context = inspect(pd.DataFrame({"x1": range(100), "x2": np.linspace(-80, 80, 100)}))
+    assert all(column.semantic.semantic_type is None for column in context.columns)
