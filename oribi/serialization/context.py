@@ -200,14 +200,19 @@ def _column_role_lines(context: Any) -> list[_ContextLine]:
     for column in sorted(context.columns, key=lambda item: item.name):
         role = labels.get(column.semantic.role, column.semantic.role)
         semantic_type = describe_semantic_type(column.semantic)
-        confidence = "role confidence" if semantic_type else "confidence"
-        line = f"- {_compact_column_label(column.name)}: {role} ({column.semantic.confidence:.0%} {confidence})"
+        line = f"- {_compact_column_label(column.name)}: {role} ({column.semantic.confidence:.0%} confidence)"
         basis = next((
             evidence.statement for evidence in column.semantic.evidence
             if evidence.code in {"iso_temporal_values", "temporal_object_values"}
         ), "")
-        details = (f" · {semantic_type}" if semantic_type else "") + (f" · {basis}" if basis else "")
-        lines.append(_OptionalText(line, evidence=details) if details else line)
+        temporal_detail = f" · {basis}" if basis else ""
+        type_detail = f" · role confidence above; {semantic_type}" if semantic_type else ""
+        if temporal_detail:
+            lines.append(_OptionalText(line, evidence=temporal_detail, values=type_detail))
+        elif type_detail:
+            lines.append(_OptionalText(line, evidence=type_detail))
+        else:
+            lines.append(line)
     return lines if len(lines) > 1 else []
 
 

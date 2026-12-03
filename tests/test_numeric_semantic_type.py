@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from oribi import inspect
+from oribi import InvalidInputError, inspect
 
 
 def test_same_numeric_values_can_have_different_meanings_without_losing_roles():
@@ -75,7 +75,9 @@ def test_conflicting_hints_and_invalid_declarations_remain_unresolved():
         "event_id": list(range(20)),
         "item_count": list(range(20)),
     })
-    frame.attrs["oribi_semantic_types"] = {"event_id": "count", "item_count": "unsupported"}
+    frame.attrs["oribi_semantic_types"] = {
+        "event_count_id": "count", "event_id": "count", "item_count": "unsupported",
+    }
     context = inspect(frame)
     for name in frame.columns:
         assert context.get_column(name).semantic.semantic_type is None
@@ -197,7 +199,7 @@ def test_four_repeated_codes_are_not_name_only_counts_or_identifiers():
 
 def test_rendered_types_distinguish_declarations_hints_and_conflicts():
     frame = pd.DataFrame({name: [1, 2, 3, 4] for name in ("item_count", "field", "event_count_id")})
-    frame.attrs["oribi_semantic_types"] = {"field": "count"}
+    frame.attrs["oribi_semantic_types"] = {"field": "count", "event_count_id": "count"}
     context = inspect(frame)
     for rendered in (context.to_markdown(), context.to_context()):
         assert "semantic type: count (name hint)" in rendered
@@ -257,15 +259,21 @@ def test_housing_shaped_names_remain_conservative_about_opaque_totals():
         "population": [100, 200, 300, 400],
         "households": [50, 60, 70, 80],
         "total_rooms": [100, 200, 300, 400],
+        "total_bedrooms": [10, 20, 30, 40],
+        "housing_median_age": [5, 10, 15, 20],
         "median_income": [1.1, 2.2, 3.3, 4.4],
+        "median_house_value": [100, 200, 300, 400],
     })
     context = inspect(frame)
     assert context.get_column("latitude").semantic.semantic_type == "latitude"
     assert context.get_column("longitude").semantic.semantic_type == "longitude"
     assert context.get_column("population").semantic.semantic_type == "count"
     assert context.get_column("median_income").semantic.semantic_type == "summary_statistic"
+    assert context.get_column("housing_median_age").semantic.semantic_type == "summary_statistic"
+    assert context.get_column("median_house_value").semantic.semantic_type == "summary_statistic"
     assert context.get_column("households").semantic.semantic_type is None
     assert context.get_column("total_rooms").semantic.semantic_type is None
+    assert context.get_column("total_bedrooms").semantic.semantic_type is None
 
 
 def test_long_opaque_numeric_columns_remain_unresolved():
@@ -280,3 +288,90 @@ def test_coordinate_pair_does_not_use_a_conflicting_or_invalid_source_axis(stati
     context = inspect(frame)
     assert context.get_column("latitude").semantic.semantic_type is None
     assert context.get_column("longitude").semantic.semantic_type is None
+
+
+def test_head_words_distinguish_counts_of_ids_and_ids_of_counts():
+    frame = pd.DataFrame({name: [1, 2, 3, 4] for name in (
+        "user_id_count", "event_count_id", "count_unit_price", "avg_item_count",
+    )})
+    frame.attrs["oribi_semantic_types"] = {"count_unit_price": "summary_statistic"}
+    context = inspect(frame)
+    assert context.get_column("user_id_count").semantic.semantic_type == "count"
+    assert context.get_column("event_count_id").semantic.semantic_type == "identifier"
+    assert context.get_column("count_unit_price").semantic.semantic_type == "summary_statistic"
+    summary_count = context.get_column("avg_item_count").semantic
+    assert summary_count.semantic_type is None
+    assert "semantic_type_conflict" in {e.code for e in summary_count.semantic_type_evidence}
+    frame.attrs["oribi_semantic_types"]["user_id_count"] = "count"
+    assert inspect(frame).get_column("user_id_count").semantic.semantic_type == "count"
+
+
+@pytest.mark.parametrize("values,code", [
+    ([1, 2, np.inf, 4], "semantic_type_incompatible"),
+    ([1, 1, 1, 1], "semantic_type_insufficient"),
+    ([1, 2, None, None], "semantic_type_insufficient"),
+])
+def test_declared_type_rejection_reasons_match_observations(values, code):
+    frame = pd.DataFrame({"field": values})
+    frame.attrs["oribi_semantic_types"] = {"field": "count"}
+    semantic = inspect(frame).get_column("field").semantic
+    assert semantic.semantic_type is None
+    assert code in {e.code for e in semantic.semantic_type_evidence}
+
+
+@pytest.mark.parametrize("repetitions,expected", [(2, "identifier"), (3, None), (5, None)])
+def test_repeated_code_threshold_and_source_override(repetitions, expected):
+    frame = pd.DataFrame({"state_id": [0, 1, 2, 3] * repetitions})
+    assert inspect(frame).get_column("state_id").semantic.semantic_type == expected
+    frame.attrs["oribi_semantic_types"] = {"state_id": "identifier"}
+    assert inspect(frame).get_column("state_id").semantic.semantic_type == "identifier"
+
+
+@pytest.mark.parametrize("name", ["item_count", "latitude", "longitude"])
+def test_complex_numeric_candidates_keep_the_existing_public_input_error(name):
+    frame = pd.DataFrame({name: [1 + 2j, 2 + 3j, 3 + 4j]})
+    with pytest.raises(InvalidInputError, match="Complex-valued column"):
+        inspect(frame)
+
+
+def test_rejected_type_does_not_displace_temporal_basis_at_the_same_budget():
+    frame = pd.DataFrame({"date": ["2024-01-01", "2024-01-02", "2024-01-03"]})
+    baseline = inspect(frame)
+    basis = next(e.statement for e in baseline.get_column("date").semantic.evidence
+                 if e.code == "iso_temporal_values")
+    budget = next(size for size in range(100, 2000) if basis in baseline.to_context(max_chars=size))
+    frame.attrs["oribi_semantic_types"] = {"date": "count"}
+    declared = inspect(frame)
+    assert basis in declared.to_context(max_chars=budget)
+    assert "semantic type unresolved (incompatible values)" in declared.to_context(max_chars=8000)
+
+
+@pytest.mark.parametrize("statistic", ["mean", "median", "percentile", "min", "max"])
+def test_summary_type_accepts_the_existing_source_statistic_vocabulary(statistic):
+    frame = pd.DataFrame({"field": [1, 2, 3]})
+    frame.attrs["oribi_summary_statistics"] = {"field": {"statistic": statistic}}
+    semantic = inspect(frame).get_column("field").semantic
+    assert semantic.semantic_type == "summary_statistic"
+    assert any(e.code == "summary_statistic" and e.details["statistic"] == statistic for e in semantic.evidence)
+
+
+def test_name_inference_preserves_roles_and_downstream_guidance(monkeypatch):
+    import oribi.api as api
+
+    frame = pd.DataFrame({
+        "latitude": [1, 2, 3, 4], "longitude": [1, 2, 3, 4],
+        "user_id_count": [1, 2, 3, 4], "median_income": [1, 2, 3, 4],
+    })
+    result = inspect(frame)
+    monkeypatch.setattr(api, "infer_numeric_types", lambda observations, stats, semantics, declared, summaries: semantics)
+    baseline = inspect(frame)
+    for name in frame.columns:
+        current = result.get_column(name)
+        previous = baseline.get_column(name)
+        assert (current.semantic.role, current.semantic.confidence, current.semantic.evidence) == (
+            previous.semantic.role, previous.semantic.confidence, previous.semantic.evidence,
+        )
+        assert current.recommendations == previous.recommendations
+    assert (result.metrics, result.grain, result.candidate_keys, result.relationships) == (
+        baseline.metrics, baseline.grain, baseline.candidate_keys, baseline.relationships,
+    )

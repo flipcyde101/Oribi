@@ -24,17 +24,24 @@ def _axis(name: str) -> tuple[str, tuple[str, ...]] | None:
     return None
 
 
-def _usable(obs: ColumnObservation, stats: StatisticsContext) -> bool:
+def _unusable_reason(obs: ColumnObservation, stats: StatisticsContext) -> Evidence | None:
     total = len(obs.series)
     observed = total - stats.missing_count
-    return (
-        obs.logical_type == "numeric"
-        and obs.distinct_count_exact
-        and observed >= 3
-        and stats.missing_count * 4 <= total
-        and obs.finite_count == observed
-        and stats.distinct_count >= 2
-    )
+    if obs.logical_type != "numeric":
+        return Evidence("semantic_type_incompatible", "Source semantic type requires numeric values")
+    if not obs.distinct_count_exact:
+        return Evidence("semantic_type_insufficient", "The distinct value count is not exact")
+    if observed < 3 or stats.missing_count * 4 > total:
+        return Evidence("semantic_type_insufficient", "At least three values and at most 25% missing are required")
+    if obs.finite_count != observed:
+        return Evidence("semantic_type_incompatible", "Observed numeric values must be finite")
+    if stats.distinct_count < 2:
+        return Evidence("semantic_type_insufficient", "At least two distinct observed values are required")
+    return None
+
+
+def _usable(obs: ColumnObservation, stats: StatisticsContext) -> bool:
+    return _unusable_reason(obs, stats) is None
 
 
 def _within_axis(obs: ColumnObservation, axis: str) -> bool:
@@ -103,14 +110,13 @@ def infer_numeric_types(
                 ))
             continue
         words = column_name_words(name)
-        word_set = set(words)
         axis_info = _axis(name)
         signals: set[str] = set()
         if axis_info:
             signals.add(axis_info[0])
-        if {"count", "counts"} & word_set or words == ["population"]:
+        if words[-1:] in (["count"], ["counts"]) or words == ["population"]:
             signals.add("count")
-        if "id" in word_set or (len(words) >= 2 and words[-1] == "key"):
+        if words[-1:] == ["id"] or (len(words) >= 2 and words[-1] == "key"):
             signals.add("identifier")
         summary = next((item for item in semantics[name].evidence if item.code == "summary_statistic"), None)
         # A label may describe the subject being measured rather than the
@@ -141,20 +147,15 @@ def infer_numeric_types(
                 summary_declared or (summary is not None and summary.details.get("declared") is True)
             )
         )
-        if not _usable(obs, stats[name]):
+        unusable = _unusable_reason(obs, stats[name])
+        if unusable is not None:
             if from_source:
-                result[name] = replace(semantics[name], semantic_type_evidence=(
-                    Evidence("semantic_type_insufficient", "Too few compatible observations to support the declared type"),
-                ))
+                result[name] = replace(semantics[name], semantic_type_evidence=(unusable,))
             continue
         if not from_source and words and words[-1] in _CATEGORY_WORDS:
             continue
-        if not is_declared and meaning == "count" and words[-1:] not in (["count"], ["counts"], ["population"]):
-            continue
-        if not is_declared and meaning == "identifier" and words[-1:] not in (["id"], ["key"]):
-            continue
         observed = len(obs.series) - stats[name].missing_count
-        code_like = observed >= 20 and obs.distinct_count <= 5 and obs.distinct_count / observed <= .15
+        code_like = obs.distinct_count <= 5 and observed >= 3 * obs.distinct_count
         if meaning in {"count", "identifier"}:
             if not is_declared and (code_like or obs.distinct_count < 3):
                 continue
