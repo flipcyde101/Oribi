@@ -177,6 +177,13 @@ def _relationship_lines(context: Any) -> list[str]:
             )
         else:
             evidence = relation.evidence[0].statement if relation.evidence else "observed value mapping"
+            if relation.kind in {"part_to_whole", "count_ratio"}:
+                label = "declared part-to-whole" if relation.kind == "part_to_whole" else "declared count ratio inputs"
+                lines.append(
+                    f"- {_compact_column_label(relation.source_column)} → "
+                    f"{_compact_column_label(relation.target_column)}: {label} ({evidence})"
+                )
+                continue
             if relation.kind == "approximate_mapping":
                 lines.append(
                     f"- {_compact_column_label(relation.source_column)} → {_compact_column_label(relation.target_column)}: approximate mapping only "
@@ -390,6 +397,12 @@ def to_context(context: Any, *, max_chars: int = 8000, include_values: bool = Fa
         grain_lines.append(f"{grain_columns} \u00b7 {description} \u00b7 {context.grain.confidence:.0%} confidence")
     else:
         grain_lines.append("Unknown \u00b7 insufficient evidence")
+    if context.grain:
+        unverified_keys = [
+            evidence.statement for evidence in context.grain.evidence
+            if evidence.code == "unverified_named_key"
+        ]
+        grain_lines.extend(unverified_keys[:3])
 
     all_warnings = list(context.warnings)
     for col in context.columns:

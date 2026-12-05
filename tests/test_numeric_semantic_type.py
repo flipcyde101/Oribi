@@ -290,6 +290,19 @@ def test_coordinate_pair_does_not_use_a_conflicting_or_invalid_source_axis(stati
     assert context.get_column("longitude").semantic.semantic_type is None
 
 
+@pytest.mark.parametrize("declaration", [pd.NA, np.array(["longitude", "latitude"])], ids=["pd.NA", "array"])
+def test_coordinate_pair_reports_unsupported_companion_declarations(declaration):
+    frame = pd.DataFrame({"latitude": [1.1, 2.2, 3.3], "longitude": [4.4, 5.5, 6.6]})
+    frame.attrs["oribi_semantic_types"] = {"longitude": declaration}
+
+    context = inspect(frame)
+
+    assert context.get_column("latitude").semantic.semantic_type is None
+    longitude = context.get_column("longitude").semantic
+    assert longitude.semantic_type is None
+    assert {item.code for item in longitude.semantic_type_evidence} == {"semantic_type_unsupported"}
+
+
 def test_head_words_distinguish_counts_of_ids_and_ids_of_counts():
     frame = pd.DataFrame({name: [1, 2, 3, 4] for name in (
         "user_id_count", "event_count_id", "count_unit_price", "avg_item_count",

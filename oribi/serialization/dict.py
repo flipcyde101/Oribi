@@ -13,6 +13,18 @@ import pandas as pd
 
 from ..models.evidence import CategoricalContext
 
+_NANOSECONDS_PER_UNIT = {
+    "W": 604_800_000_000_000,
+    "D": 86_400_000_000_000,
+    "h": 3_600_000_000_000,
+    "m": 60_000_000_000,
+    "s": 1_000_000_000,
+    "ms": 1_000_000,
+    "us": 1_000,
+    "ns": 1,
+}
+_SUB_NANOSECOND_DIGITS = {"ps": 12, "fs": 15, "as": 18}
+
 
 class _CircularReferenceError(ValueError):
     """Internal signal raised when normalization meets a cycle; surfaced as ValueError."""
@@ -27,17 +39,25 @@ def _circular_reference_error(path: str) -> _CircularReferenceError:
 
 
 def _timedelta_iso8601(value: np.timedelta64) -> str | None:
+    """Format a NumPy duration while preserving fixed-unit precision."""
     if np.isnat(value):
         return None
-    nanoseconds = value.astype("timedelta64[ns]").astype("int64")
-    if np.timedelta64(nanoseconds, "ns").astype(value.dtype) != value:
-        # Durations outside the int64 nanosecond range still need a faithful
-        # ISO 8601 representation; pandas handles those without overflow.
-        return pd.Timedelta(value).isoformat()
-    sign = "-" if nanoseconds < 0 else ""
-    seconds, fraction = divmod(abs(nanoseconds), 1_000_000_000)
-    precision = f".{fraction:09d}".rstrip("0") if fraction else ""
-    return f"{sign}PT{seconds}{precision}S"
+    unit, step = np.datetime_data(value.dtype)
+    ticks = int(value.astype("int64")) * step
+    decimal_places = 9
+    if unit in _NANOSECONDS_PER_UNIT:
+        # Scaling native ticks as Python integers keeps long durations exact.
+        ticks *= _NANOSECONDS_PER_UNIT[unit]
+    elif unit in _SUB_NANOSECOND_DIGITS:
+        decimal_places = _SUB_NANOSECOND_DIGITS[unit]
+    else:
+        ticks = int(value.astype("timedelta64[ns]").astype("int64"))
+        if np.timedelta64(ticks, "ns").astype(value.dtype) != value:
+            return pd.Timedelta(value).isoformat()
+    sign = "-" if ticks < 0 else ""
+    seconds, fraction = divmod(abs(ticks), 10**decimal_places)
+    fraction_text = f".{fraction:0{decimal_places}d}".rstrip("0") if fraction else ""
+    return f"{sign}PT{seconds}{fraction_text}S"
 
 
 def _normalize(

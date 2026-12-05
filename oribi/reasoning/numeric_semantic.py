@@ -77,8 +77,10 @@ def _paired_axis(
         other = observations[other_name]
         if other_name in summary_metadata:
             continue
-        if other_name in declared and declared[other_name] != other_axis:
-            continue
+        if other_name in declared:
+            declaration = declared[other_name]
+            if not isinstance(declaration, str) or declaration != other_axis:
+                continue
         if not _usable(other, stats[other_name]) or not _within_axis(other, other_axis):
             continue
         if other_name not in declared and (other.distinct_count < 3 or _code_like(other, stats[other_name])):

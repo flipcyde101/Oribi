@@ -1,7 +1,8 @@
 """Public inspection API and pipeline orchestration."""
 
+from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from numbers import Integral
 from typing import cast
 
@@ -13,6 +14,7 @@ from .models.evidence import CategoricalContext, Warning
 from .models.profile import DatasetProfile, IndexContext
 from .profiling.cardinality import profile_cardinality
 from .profiling.columns import profile_column
+from .profiling.measure_pairs import declared_measure_relationships
 from .profiling.observations import AnalysisSession
 from .profiling.relationships import (
     detect_metric_grain_facts,
@@ -21,10 +23,10 @@ from .profiling.relationships import (
 )
 from .profiling.temporal import temporal_gap_warnings
 from .reasoning.keys import detect_keys
-from .reasoning.metrics import infer_metrics
+from .reasoning.metrics import infer_metrics, is_additive_measure
 from .reasoning.numeric_semantic import infer_numeric_types
-from .reasoning.rules import dataset_warnings, reason_column
-from .reasoning.semantic import infer_semantic
+from .reasoning.rules import dataset_warnings, qualify_repeated_measure_aggregations, reason_column
+from .reasoning.semantic import column_name_words, has_explicit_identifier_name, infer_semantic
 from .reasoning.summaries import summary_recommendations
 
 
@@ -115,6 +117,10 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
     Source declarations in ``df.attrs["oribi_summary_statistics"]`` can
     qualify aggregation guidance for numeric group summaries.
     ``df.attrs["oribi_semantic_types"]`` can declare supported numeric meanings.
+    Source declarations in ``df.attrs["oribi_measure_pairs"]`` can support
+    validated relationships and ratios over disjoint count observations.
+    ``df.attrs["oribi_measure_additivity"]`` can restrict aggregation for
+    named measure columns when their source supplies additional context.
     """
     if options is None:
         options = ProfileOptions()
@@ -146,6 +152,9 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
     if not isinstance(metadata, Mapping):
         metadata = {}
     summary_specs = {name: spec for name, spec in metadata.items() if isinstance(spec, Mapping)}
+    additivity = df.attrs.get("oribi_measure_additivity", {})
+    if not isinstance(additivity, Mapping):
+        additivity = {}
     semantics = {
         name: infer_semantic(
             name,
@@ -181,6 +190,18 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
         df, key_names, stats, structural_roles,
         max_columns=options.max_key_columns, max_exact_rows=options.max_exact_rows,
         exact_distinct=exact_distinct,
+        named_identifiers={
+            name for name in key_names
+            if exact_distinct[name] and name in structural_roles
+            and structural_roles[name] not in {"measure", "temporal"}
+            and (
+                has_explicit_identifier_name(column_name_words(name))
+                or (
+                    structural_roles[name] == "identifier"
+                    and any(evidence.code == "name_identifier_hint" for evidence in semantics[name].evidence)
+                )
+            )
+        },
     )
     cardinalities = {
         name: profile_cardinality(obs.series, nrows, obs.fallback_counts)
@@ -226,6 +247,7 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
                 semantics[name], summary_specs.get(name, {}), obs, observations,
             ),
             non_finite_count=profiles[name][2],
+            declared_additivity=additivity.get(name),
         )
         if obs.logical_type == "temporal":
             warnings += temporal_gap_warnings(
@@ -276,6 +298,24 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
         max_rows=options.max_exact_rows,
         max_columns=options.max_relationship_columns,
     )
+    if "oribi_measure_pairs" in df.attrs:
+        repeated_measures = {measure for _, measure in grain_facts.entity_constant_measures}
+        relationships += declared_measure_relationships(
+            df,
+            observations,
+            additive_names={
+                column.name for column in metric_columns
+                if is_additive_measure(column)
+                and column.name not in repeated_measures
+                and column.name not in grain_facts.partially_covered_measures
+            },
+            max_rows=options.max_exact_rows,
+            max_pairs=min(
+                options.max_relationships - len(relationships),
+                options.max_relationship_columns // 2,
+            ),
+            max_grain_columns=options.max_key_columns,
+        )
     metrics = infer_metrics(
         metric_columns,
         grain=grain,
@@ -292,6 +332,24 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
         entities_without_measure=grain_facts.entities_without_measure,
         has_unsupported_repeating_id=has_unsupported_repeating_id,
     )
+    entities_by_measure: dict[str, list[str]] = defaultdict(list)
+    for entity, measure in sorted(grain_facts.entity_constant_measures):
+        entities_by_measure[measure].append(entity)
+    # The metric planner already uses these facts when choosing grain-aware SQL.
+    # Apply the same evidence to the public guidance for aggregating raw rows.
+    repeated_measures = entities_by_measure.keys() | grain_facts.partially_covered_measures
+    for index, column in enumerate(columns):
+        if column.name not in repeated_measures:
+            continue
+        columns[index] = replace(
+            column,
+            recommendations=qualify_repeated_measure_aggregations(
+                column.recommendations, tuple(entities_by_measure.get(column.name, ())),
+            ),
+            # The observed repetition weakens the row-grain interpretation
+            # without establishing the true grain of the measure.
+            relationships=tuple(rel for rel in column.relationships if rel.kind != "measure_at_grain"),
+        )
     return DatasetContext(
         profile=DatasetProfile(
             nrows, ncols, duplicates, duplicate_rate, _profile_index(df),

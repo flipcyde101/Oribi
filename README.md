@@ -70,6 +70,21 @@ Columns named as geographic coordinates (`latitude`, `longitude`, `lat`, `lon`, 
 
 Columns whose names end in `temperature`, optionally followed by a unit (for example `air_temperature`, `temperature_f`, or `Temperature(°C)`), receive no additive total and no negative-value caution, because summed readings are not a meaningful temperature and readings below zero are expected. Mean, median, and range guidance still applies. Abbreviations such as `temp` are ambiguous and are not matched. Confirm the meaning, since this is also a name-based hint.
 
+### Declare limits on measure additivity
+
+When a source documents what each value represents, set `frame.attrs["oribi_measure_additivity"]` before calling `inspect()`. For example:
+
+```python
+frame.attrs["oribi_measure_additivity"] = {
+    "meter_reading": "cumulative",
+    "available_stock": "snapshot",
+    "reported_index": "non_additive",
+    "unmapped_measure": "unknown",
+}
+```
+
+Oribi withholds inferred totals from these measures. Cumulative readings already include earlier activity, so check intervals and resets before calculating changes. Snapshots can be summed across distinct entities at a common as-of time after checking their grain. For `unknown`, confirm the measure's meaning and valid aggregation dimensions before using SUM or MEAN. Declarations qualify aggregation guidance without changing the column role. Existing SUM prohibitions and validated group-summary guidance still apply.
+
 ### When each row already summarizes a group
 
 For numeric columns such as `mean_income`, `housing_median_age`, or `latency_p95`, `inspect()` records the likely statistic in `column.semantic.evidence` and withholds additive totals. The average of district means gives each district equal weight. A median of district medians describes a typical district. Recovering a population median or percentile generally requires the underlying observations or their distributions.
@@ -97,6 +112,35 @@ weighted = next(r for r in income.recommendations if r.operation == "WEIGHTED ME
 `comparable=True` declares that every row uses the same measure definition and units. `partition_by` names the column whose groups the source declares disjoint, and `count` names the denominator actually used for each arithmetic mean. Oribi checks for one row per group, finite means, and complete positive whole counts. With those inputs, `sum(mean × count) / sum(count)` gives **92.48** across households. The simple average across the three districts is **43.83**. Rounding the source means limits the precision of the pooled result. Distinct district labels and a nearby count column alone leave pooling unresolved.
 
 Supported `statistic` values are `mean`, `median`, `percentile`, `min`, and `max`. Comparable group minima and maxima with complete finite values support the matching bound across the represented groups, even when populations overlap. For unfamiliar numeric column names, the same metadata can identify the statistic. The source supplies the population definitions and units.
+
+### Declare relationships between counts
+
+When source documentation establishes how two counts relate, add a declaration before calling `inspect()`. For example, each row below describes a different housing area, and the room and household counts cover the same area.
+
+```python
+housing = pd.DataFrame({
+    "area_id": [1, 2, 3],
+    "total_rooms": [2.0, 30.0, 0.0],
+    "households": [1.0, 10.0, 0.0],
+})
+housing.attrs["oribi_measure_pairs"] = [{
+    "kind": "count_ratio",
+    "numerator": "total_rooms",
+    "denominator": "households",
+    "numerator_unit": "rooms",
+    "denominator_unit": "household",
+    "comparable": True,
+    "partition_by": "area_id",
+}]
+context = inspect(housing)
+```
+
+`comparable=True` declares consistent count definitions and a common population for the two counts on each row. `partition_by` identifies disjoint observations and can be a column name or a list of names for a composite grain. Oribi checks for complete, unique keys and complete nonnegative whole counts. Source metadata establishes comparability and non-overlap. Uniqueness and correlation alone cannot establish either.
+
+- `part_to_whole` reports a directional relationship when the units match, each part is at most its whole, and at least one part is smaller.
+- `count_ratio` requires two additive counts. It produces a ratio of totals, `32 / 11` rooms per household in this example. Zero denominators are valid on rows where both counts are zero. An entirely zero denominator, a positive numerator with a zero denominator, missing counts, or evidence of a coarser measure grain causes Oribi to omit the declared ratio. Generated SQL also guards a zero denominator total with `NULLIF`.
+
+Declarations use the profile's exact row and key-width limits and the remaining relationship budget. Oribi requires at least two rows and skips all declarations if the list exceeds the remaining budget or half of `max_relationship_columns`. This keeps a later conflicting declaration from being ignored. Ratios attach their units and verified grain as evidence.
 
 ## Choose an output format
 
@@ -172,6 +216,7 @@ Oribi uses deterministic heuristics based on observed values, data types, and su
 
 - A candidate key with `verified_unique=True` has no observed collisions or null components. Approximate candidates can have collisions or missing values. For composite candidates, distinct pairs and collisions count only rows with both components present; uniqueness is the number of distinct complete pairs divided by all rows. A verified candidate still needs domain validation before it can be used as a business key.
 - A likely grain describes a pattern in the observed rows. It can remain undetermined when the evidence is weak or ambiguous.
+- Grain evidence can report an unverified named identifier with separate duplicate and missing counts, even below the usual candidate-key uniqueness cutoff. A verified pair of repeating fields can establish a more meaningful grain than a weak unique field. If a named identifier is mostly distinct and no supported pair resolves it, an incidental unique field can leave grain undetermined. Repeating an entity label can be normal in transaction or event data.
 - Oribi treats an index-like name such as `Unnamed: 0`, `index`, or `row_id` and a complete zero- or one-based integer range as evidence of row numbering. The column remains a verified candidate key. Grain stays undetermined unless other columns provide independent evidence. A sequential business identifier such as `order_id` can still establish grain.
 - Composite keys containing an independently unique native timestamp remain available as diagnostics, but do not displace that timestamp as the grain. Verified identifiers retain priority, and multiple independent unique timestamps can leave the grain ambiguous.
 - A relationship within one DataFrame does not prove that a join to another table is valid or safe.

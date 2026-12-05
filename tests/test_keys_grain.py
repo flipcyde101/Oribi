@@ -19,6 +19,73 @@ def test_uncertain_grain_is_allowed():
     assert context.grain.status == "undetermined"
 
 
+def test_incidental_unique_field_does_not_hide_named_key_violations():
+    frame = pd.DataFrame({
+        "shipment_id": pd.Series([11, 12, 12, 13, 14, None], dtype="Int64"),
+        "sequence": range(101, 107),
+        "amount": [10.5, 11.5, 20.5, 40.5, 60.5, 70.5],
+    })
+    context = inspect(frame)
+    assert context.grain.status == "undetermined"
+    assert context.grain.columns == ()
+    evidence = next(item for item in context.grain.evidence if item.code == "unverified_named_key")
+    assert dict(evidence.details) == {
+        "columns": ("shipment_id",), "duplicate_count": 1,
+        "missing_count": 1, "verified_unique": False,
+    }
+    assert context.to_dict()["grain"]["evidence"][-1]["details"]["missing_count"] == 1
+    assert "shipment_id is a key candidate with 1 duplicate and 1 missing" in context.to_context()
+    assert "shipment_id is a key candidate" in context.to_markdown()
+
+
+def test_sparse_explicit_identifier_keeps_unverified_diagnostics():
+    frame = pd.DataFrame({
+        "shipment_id": pd.Series([11, 11, None, None], dtype="Int64"),
+        "sequence": range(101, 105),
+    })
+    context = inspect(frame)
+    assert context.get_column("shipment_id").semantic.role == "dimension"
+    assert context.grain.columns == ("sequence",)
+    evidence, = [item.details for item in context.grain.evidence if item.code == "unverified_named_key"]
+    assert evidence["columns"] == ("shipment_id",)
+    assert evidence["duplicate_count"] == 1
+    assert evidence["missing_count"] == 2
+    assert evidence["verified_unique"] is False
+
+
+def test_repeated_entity_label_keeps_verified_event_grain():
+    frame = pd.DataFrame({
+        "warehouse_id": ["west"] * 4,
+        "event_id": ["e1", "e2", "e3", "e4"],
+        "amount": [1.5, 2.5, 5.5, 9.5],
+    })
+    context = inspect(frame)
+    assert context.grain.columns == ("event_id",)
+    evidence, = [item.details for item in context.grain.evidence if item.code == "unverified_named_key"]
+    assert evidence["columns"] == ("warehouse_id",)
+    assert evidence["duplicate_count"] == 3
+    assert context.warnings == ()
+
+
+@pytest.mark.parametrize("event_axis", [
+    ["dock", "yard", "dock", "yard"],
+    pd.date_range("2025-01-01", periods=2).repeat(2),
+])
+def test_verified_entity_event_pair_resolves_incidental_unique_field(event_axis):
+    is_temporal = isinstance(event_axis, pd.DatetimeIndex)
+    entities = ["A", "B", "A", "B"] if is_temporal else ["A", "A", "B", "B"]
+    frame = pd.DataFrame({
+        "route_id": entities,
+        "event": event_axis,
+        "sequence": range(101, 105),
+    })
+    result = inspect(frame)
+    assert result.grain.columns == ("event", "route_id")
+    assert any(key.verified_unique and key.columns == result.grain.columns for key in result.candidate_keys)
+    assert any(evidence.code == "unverified_named_key" for evidence in result.grain.evidence)
+    assert inspect(frame.assign(event_id=range(1, 5))).grain.columns == ("event_id",)
+
+
 def _keys(frame, options=None):
     return inspect(frame, options=options).candidate_keys
 
