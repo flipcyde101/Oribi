@@ -56,6 +56,53 @@ def test_small_sample_variability_redaction_includes_repeated_evidence(values):
     assert local_evidence.details["standard_deviation"] == deviation
 
 
+_INF = float("inf")
+
+
+@pytest.mark.parametrize(
+    ("values", "dtype", "contributors"),
+    [
+        ([123.456, _INF, -_INF], "float64", 1),
+        ([123.456, _INF, -_INF], "Float64", 1),
+        ([_INF, -_INF, _INF], "float64", 0),
+        ([1.5, 2.5, _INF, None], "float64", 2),
+        ([1.5, 2.5, _INF, None], "Float64", 2),
+        ([1.5, 2.5, 4.0, _INF, -_INF], "float64", 3),
+        ([1.5, 2.5, 4.0, _INF, None], "Float64", 3),
+    ],
+)
+@pytest.mark.parametrize("column_name", ["revenue", "code"])
+def test_default_statistics_redaction_uses_finite_contributors(values, dtype, contributors, column_name):
+    context = inspect(pd.DataFrame({column_name: pd.Series(values, dtype=dtype)}))
+    stats = context.columns[0].statistics
+    assert stats.contributor_count == contributors
+    local_mean = stats.mean
+    redacted = contributors < 3
+
+    for include_values in (False, True):
+        exported = context.to_dict(include_values=include_values)
+        assert json.loads(context.to_json(include_values=include_values)) == exported
+        projected = exported["columns"][0]
+        assert "contributor_count" not in projected["statistics"]
+        assert exported["schema_version"] == "2"
+        assert projected["statistics"]["missing_count"] == stats.missing_count
+        hidden = redacted and not include_values
+        assert (projected["statistics"]["mean"] is None) == (hidden or local_mean is None)
+        if hidden:
+            assert projected["statistics"]["median"] is None
+            assert projected["statistics"]["quantiles"] == {}
+            assert projected["statistics"]["standard_deviation"] is None
+            assert projected["statistics"]["skewness"] is None
+        elif contributors:
+            assert projected["statistics"]["mean"] == local_mean
+            assert set(projected["statistics"]["quantiles"]) == {"0.25", "0.5", "0.75"}
+        owners = [projected["semantic"], *projected["recommendations"], *projected["warnings"]]
+        for owner in owners:
+            for evidence in owner["evidence"]:
+                if evidence["code"] == "numeric_value_variability" and hidden:
+                    assert "standard_deviation" not in evidence["details"]
+
+
 @pytest.mark.parametrize(
     ("values", "observed_count", "ratio"),
     [

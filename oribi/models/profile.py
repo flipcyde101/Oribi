@@ -24,6 +24,10 @@ class StatisticsContext:
     top_values: tuple[tuple[Any, int], ...] = ()
     date_range: str | None = None
     top_frequencies: tuple[int, ...] = ()
+    # Values that contributed to the numeric statistics (finite values only).
+    # Internal: structured exports use it for the small-sample threshold and
+    # never serialize it. None means unknown; exporters then use non-missing rows.
+    contributor_count: int | None = field(default=None, repr=False, compare=False, metadata={"export": False})
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "quantiles", MappingProxyType(dict(self.quantiles)))

@@ -80,6 +80,8 @@ def _normalize(
         try:
             result: dict[str, Any] = {}
             for field in fields(value):
+                if field.metadata.get("export") is False:
+                    continue
                 if not include_values and (
                     field.name == "top_values"
                     or (isinstance(value, CategoricalContext) and field.name == "values")
@@ -182,11 +184,15 @@ def to_dict(context: Any, *, include_values: bool = False) -> dict[str, Any]:
     """
     result = _normalize(context, include_values)
     if not include_values:
-        for column in result.get("columns", []):
+        source_columns = getattr(context, "columns", ())
+        for index, column in enumerate(result.get("columns", [])):
             statistics = column["statistics"]
             for field in ("minimum", "maximum", "date_range"):
                 statistics[field] = None
-            if result["profile"]["row_count"] - statistics["missing_count"] < 3:
+            contributors = getattr(getattr(source_columns[index], "statistics", None), "contributor_count", None)
+            if contributors is None:
+                contributors = result["profile"]["row_count"] - statistics["missing_count"]
+            if contributors < 3:
                 for field in ("mean", "median", "standard_deviation", "skewness"):
                     statistics[field] = None
                 statistics["quantiles"] = {}

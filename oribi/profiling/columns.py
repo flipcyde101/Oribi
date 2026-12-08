@@ -353,11 +353,13 @@ def profile_column(
     values: dict[str, Any] = {}
     has_fractional_values = False
     non_finite_count = 0
+    contributor_count: int | None = None
     if obs.is_decimal and len(non_null):
         original = [value if isinstance(value, Decimal) else Decimal(int(value)) for value in non_null]
         decimals = [value for value in original if math.isfinite(value)]
         obs.finite_count = len(decimals)
         non_finite_count = len(non_null) - obs.finite_count
+        contributor_count = obs.finite_count
         if decimals:
             values, has_fractional_values = _decimal_statistics(decimals, include_quantiles)
             if not isinstance(s.dtype, pd.ArrowDtype):
@@ -390,6 +392,7 @@ def profile_column(
             finite = numeric[numeric.map(math.isfinite)]
             obs.finite_count = len(finite)
             non_finite_count = len(numeric) - len(finite)
+            contributor_count = len(finite)
             # Reductions run in float64: narrow dtypes overflow on intermediate
             # values. Squaring a float16 deviation from a large mean, or
             # interpolating between float16 quantiles, can yield inf/NaN even
@@ -501,6 +504,7 @@ def profile_column(
         missing_rate=obs.missing_count / denom,
         distinct_count=obs.distinct_count,
         distinct_rate=obs.distinct_count / denom,
+        contributor_count=contributor_count,
         **values,
     )
     return statistics, has_fractional_values, non_finite_count
