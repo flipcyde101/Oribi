@@ -683,6 +683,26 @@ def test_redaction_applies_to_categorical_context_subclasses():
     assert "hidden-plan-a" in context.to_json(include_values=True)
 
 
+def test_structured_exports_redact_evidence_subclass_details_by_default():
+    from oribi import Evidence, Warning
+
+    class CustomEvidence(Evidence):
+        pass
+
+    details = {"sample": "sample-label", "count": 2}
+    evidence = CustomEvidence("frequency", "Observed frequency", details)
+    warning = Warning("example", "low", "Example", "Repeated value", evidence=(evidence,))
+    context = replace(inspect(pd.DataFrame({"value": [1, 1]})), warnings=(warning,))
+
+    default = context.to_dict()
+    assert default["warnings"][0]["evidence"][0]["details"] == {"count": 2}
+    assert _strict_json_loads(context.to_json()) == default
+
+    local = context.to_dict(include_values=True)
+    assert local["warnings"][0]["evidence"][0]["details"] == details
+    assert _strict_json_loads(context.to_json(include_values=True)) == local
+
+
 def test_text_category_values_distinguish_types_and_render_once():
     labels = pd.Categorical([1, "1", " a, b ", "north\nwest"] * 2)
     context = inspect(pd.DataFrame({"category": labels}))
