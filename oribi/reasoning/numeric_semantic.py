@@ -31,6 +31,11 @@ def _axis(name: str) -> tuple[str, tuple[str, ...]] | None:
     return None
 
 
+def has_coordinate_axis_name(name: str) -> bool:
+    """Return whether a column name refers to an unqualified coordinate axis."""
+    return _axis(name) is not None
+
+
 def _unusable_reason(obs: ColumnObservation, stats: StatisticsContext) -> Evidence | None:
     total = len(obs.series)
     observed = total - stats.missing_count
