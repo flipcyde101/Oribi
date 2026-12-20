@@ -63,6 +63,12 @@ def _md_column_name(name: str) -> str:
     return "(empty)" if name == "" else _md(name)
 
 
+def _md_column_heading(name: str) -> str:
+    """Keep trailing hashes in labels like ``Order #`` from closing the heading."""
+    label = _md_column_name(name)
+    return re.sub(r"(?<=[ \t])#+[ \t]*$", lambda match: "\\" + match.group(0), label)
+
+
 def to_markdown(context: Any, *, include_values: bool = False) -> str:
     profile = context.profile
     lines = [
@@ -295,7 +301,7 @@ def to_markdown(context: Any, *, include_values: bool = False) -> str:
         s = col.statistics
 
         lines += [
-            f"### {_md_column_name(col.name)}",
+            f"### {_md_column_heading(col.name)}",
             "",
             f"**{col.dtype}** ({col.logical_type}) · "
             f"**{col.semantic.role}** "
