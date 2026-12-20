@@ -74,6 +74,8 @@ def _normalize(
     if _active is None:
         _active = set()
     if is_dataclass(value):
+        if isinstance(value, type):
+            return str(value)
         if id(value) in _active:
             raise _circular_reference_error(_path)
         _active.add(id(value))
@@ -178,6 +180,9 @@ def _normalize(
 
 def to_dict(context: Any, *, include_values: bool = False) -> dict[str, Any]:
     """Return an export-safe projection by default; opt in to local sample values.
+
+    Dataclass instances expand into dictionaries of exported fields.
+    Dataclass types serialize as ``str(value)`` without calling ``item()``.
 
     Pandas missing scalars, non-finite floats, and extended floating-point
     scalars outside IEEE 754 float64 / JSON number range normalize to ``None``.
