@@ -575,6 +575,18 @@ def test_markdown_renders_column_names_as_literal_text():
     assert "### order_id" in markdown
     assert r"order\_id" not in markdown
 
+
+def test_markdown_preserves_trailing_hashes_in_column_headings():
+    frame = pd.DataFrame({"Order": [1, 2], "Order\n#": [3, 4], "Batch ##": [5, 6], "C#": [7, 8]})
+    context = inspect(frame)
+    markdown = context.to_markdown()
+
+    headings = [line for line in markdown.splitlines() if line.startswith("### ")]
+    assert headings == ["### Order", r"### Order \#", r"### Batch \##", "### C#"]
+    assert "- **Order #**:" in markdown
+    assert context.get_column("Order\n#").name == "Order\n#"
+
+
 def test_compact_context_keeps_multiline_column_labels_on_one_line():
     name = "Delivery\nWarehouse"
     frame = pd.DataFrame({name: range(8), "region": list("aabbccdd")})
