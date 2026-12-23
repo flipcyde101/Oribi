@@ -522,6 +522,29 @@ def test_qualified_coordinate_without_additivity_declaration_stays_uncertain_and
     assert all("delta_lat" not in metric.columns for metric in context.metrics)
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "avg_lat", "average_lon", "mean_latitude", "medianLat", "min_lng", "minimum_latitude",
+        "max_longitude", "maximum_lon_deg", "station_avg_lat", "p95_lat", "95th_percentile_lon",
+    ],
+)
+def test_summaries_of_coordinates_have_no_negative_warning(name):
+    context = inspect(pd.DataFrame({"site": list("abcd"), name: [-33.86, 12.5, 48.85, -12.04]}))
+    column = context.get_column(name)
+    assert column.semantic.role == "measure"
+    assert column.additivity == "non_additive"
+    assert all(w.code != "negative_measure_values" for w in column.warnings)
+    assert all(name not in metric.columns for metric in context.metrics)
+
+
+@pytest.mark.parametrize("name", ["avg_delta_lat", "mean_error_lon", "max_speed_latitude", "avg_rate_lat"])
+def test_summaries_of_qualified_coordinates_keep_negative_warning(name):
+    column = inspect(pd.DataFrame({name: [-1.5, -0.5, 0.75, 1.25]})).get_column(name)
+    assert column.semantic.role == "measure"
+    assert any(w.code == "negative_measure_values" for w in column.warnings)
+
+
 def test_declared_opaque_coordinates_get_coordinate_guidance_without_negative_warning():
     frame = pd.DataFrame({
         "y": [-33.86, 12.5, 48.85, -12.04],
@@ -756,3 +779,17 @@ def test_finite_measure_with_nulls_has_no_non_finite_caveat():
     assert column.statistics.missing_count == 1
     assert all(w.code != "non_finite_measure_values" for w in context.warnings)
     assert all("non-finite" not in caveat for caveat in metric.caveats)
+
+
+@pytest.mark.parametrize("name", ["max_mean_lat", "station_min_lat", "tripMinLon", "bbox_min_lon", "se_lat", "n_lat"])
+def test_position_names_keep_coordinate_guidance(name):
+    frame = pd.DataFrame({name: [-33.86, 12.5, 48.85, -12.04]})
+    frame.attrs["oribi_measure_additivity"] = {name: "additive"}
+    context = inspect(frame)
+    column = context.get_column(name)
+    ops = {rec.operation: rec for rec in column.recommendations}
+    assert column.additivity == "non_additive"
+    assert ops["SUM"].disposition == "not_applicable"
+    assert any(e.code == "name_coordinate_hint" for e in ops["MEAN"].evidence)
+    assert all(w.code != "negative_measure_values" for w in column.warnings)
+    assert all(name not in metric.columns for metric in context.metrics)

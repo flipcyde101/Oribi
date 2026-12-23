@@ -6,7 +6,7 @@ from dataclasses import replace
 from ..models.evidence import Evidence, SemanticContext
 from ..models.profile import StatisticsContext
 from ..profiling.observations import ColumnObservation
-from .semantic import _named_summary_statistic, column_name_words
+from .semantic import _SUMMARY_NAMES, _named_summary_statistic, column_name_words
 
 _TYPES = {"latitude", "longitude", "count", "identifier", "summary_statistic"}
 _SUMMARY_STATS = {"mean", "median", "percentile", "min", "max"}
@@ -19,6 +19,8 @@ _AXIS_QUALIFIERS = {
     "minimum", "missing", "n", "num", "offset", "precision", "rate", "residual", "rmse", "sd", "se", "sigma",
     "speed", "std", "stddev", "stdev", "var", "variance", "vel", "velocity",
 }
+# Summaries are still positions, and "n" and "se" are also compass corners (nw_lat, se_lat).
+_NON_POSITION_QUALIFIERS = _AXIS_QUALIFIERS - _SUMMARY_NAMES.keys() - {"n", "se"}
 
 
 def _axis(name: str) -> tuple[str, tuple[str, ...]] | None:
@@ -31,9 +33,12 @@ def _axis(name: str) -> tuple[str, tuple[str, ...]] | None:
     return None
 
 
-def has_coordinate_axis_name(name: str) -> bool:
-    """Return whether a column name refers to an unqualified coordinate axis."""
-    return _axis(name) is not None
+def has_coordinate_position_name(name: str) -> bool:
+    """Return whether values are positions on an axis, including summaries such as avg_lat."""
+    words = column_name_words(name)
+    if words and words[-1] in _AXIS_UNITS:
+        words.pop()
+    return bool(words) and words[-1] in _AXES and _NON_POSITION_QUALIFIERS.isdisjoint(words[:-1])
 
 
 def _unusable_reason(obs: ColumnObservation, stats: StatisticsContext) -> Evidence | None:

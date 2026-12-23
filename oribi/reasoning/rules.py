@@ -4,7 +4,7 @@ from typing import TypeGuard
 
 from ..models.evidence import Evidence, MeasureAdditivity, Recommendation, SemanticContext, Warning
 from ..models.profile import StatisticsContext
-from .numeric_semantic import has_coordinate_axis_name
+from .numeric_semantic import has_coordinate_position_name
 from .semantic import column_name_words, has_running_total_name
 
 _FLOW_TOKENS = {
@@ -123,7 +123,7 @@ def reason_column(
         tokens = set(subject)
         pairs = tuple(zip(words, words[1:], strict=False))
         power_factor_hint = ("power", "factor") in pairs
-        coordinate_axis_hint = has_coordinate_axis_name(name)
+        coordinate_axis_hint = has_coordinate_position_name(name)
         coordinate_semantic_type = semantic.semantic_type in {"latitude", "longitude"}
         declared_coordinate = coordinate_semantic_type and any(
             e.code == "semantic_type_declared" for e in semantic.semantic_type_evidence
