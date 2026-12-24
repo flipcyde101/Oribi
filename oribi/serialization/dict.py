@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ..models.evidence import CategoricalContext
+from ..models.evidence import CategoricalContext, Evidence
 
 _NANOSECONDS_PER_UNIT = {
     "W": 604_800_000_000_000,
@@ -94,7 +94,7 @@ def _normalize(
                 else:
                     result[field.name] = _normalize(
                         getattr(value, field.name), include_values,
-                        evidence_details=(type(value).__name__ == "Evidence" and field.name == "details"),
+                        evidence_details=(field.name == "details" and isinstance(value, Evidence)),
                         _active=_active, _path=f"{_path}.{field.name}" if _path else field.name,
                     )
             return result
@@ -183,6 +183,7 @@ def _normalize(
 def to_dict(context: Any, *, include_values: bool = False) -> dict[str, Any]:
     """Return an export-safe projection by default; opt in to local sample values.
 
+    Default exports omit string details for ``Evidence`` and its subclasses.
     Pandas missing scalars, non-finite floats, and extended floating-point
     scalars outside IEEE 754 float64 / JSON number range normalize to ``None``.
     """
