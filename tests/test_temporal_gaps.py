@@ -6,6 +6,17 @@ from oribi import inspect
 
 ZONE = "America/New_York"
 
+# pandas 1.5 converts inputs to ns, so both timestamps and deltas must fit.
+# March 10, 2024 is the spring transition in New York.
+_SUPPORTS_NON_NS = hasattr(pd.DatetimeIndex, "as_unit")
+_MARCH_YEAR = 3000 if _SUPPORTS_NON_NS else 2024
+
+
+def _localized_times(dates, unit, zone=ZONE):
+    times = pd.DatetimeIndex(np.array(dates, dtype=f"datetime64[{unit}]")).tz_localize(zone)
+    assert times.dtype.unit == (unit if _SUPPORTS_NON_NS else "ns")
+    return times
+
 
 def _warnings(timestamps):
     context = inspect(pd.DataFrame({"recorded_at": timestamps}))
@@ -164,3 +175,127 @@ def test_fixed_cadence_does_not_require_nanosecond_representable_timestamps(unit
 @pytest.mark.parametrize("offsets", [[0, 1, 3, 4, 6], [0, 2, 3, 5, 6]])
 def test_tied_fixed_cadence_votes_do_not_depend_on_interval_order(offsets):
     assert _warnings(pd.to_datetime(offsets, unit="s")) == []
+
+
+@pytest.mark.parametrize("unit", ["s", "ms", "us"])
+def test_daily_calendar_gap_supports_non_nanosecond_timestamps_beyond_ns_bounds(unit):
+    dates = [f"{_MARCH_YEAR}-03-{day:02d}T09:00:00" for day in range(6, 13)]
+    complete = _localized_times(dates, unit)
+    (warning,) = _warnings(complete.delete(4))
+    expected = complete[4].isoformat()
+    assert dict(warning.evidence[0].details) == {
+        "cadence": "1 day",
+        "gap_start": expected,
+        "gap_end": expected,
+        "missing_intervals": 1,
+        "expected_timestamps": (expected,),
+        "examples_omitted": 0,
+        "observed_before": complete[3].isoformat(),
+        "observed_after": complete[5].isoformat(),
+    }
+
+
+def test_daily_calendar_gap_preserves_microsecond_clock_time_beyond_ns_bounds():
+    dates = [f"{_MARCH_YEAR}-03-{day:02d}T09:00:00.123456" for day in range(6, 12)]
+    complete = _localized_times(dates, "us")
+    (warning,) = _warnings(complete.delete(4))
+    expected = complete[4].isoformat()
+    assert ".123456" in expected
+    assert warning.evidence[0].details["gap_start"] == expected
+    assert warning.evidence[0].details["expected_timestamps"] == (expected,)
+
+
+@pytest.mark.parametrize("unit", ["s", "ms", "us"])
+@pytest.mark.parametrize(
+    ("dates", "expected"),
+    [
+        (
+            [
+                "2025-03-06T09:00:00", "2025-03-07T09:00:00", "2025-03-08T09:00:00",
+                "2025-03-09T09:00:00", "2025-03-11T09:00:00", "2025-03-12T09:00:00",
+            ],
+            "2025-03-10T09:00:00-04:00",
+        ),
+        (
+            [
+                "2025-10-30T09:00:00", "2025-10-31T09:00:00", "2025-11-01T09:00:00",
+                "2025-11-02T09:00:00", "2025-11-04T09:00:00", "2025-11-05T09:00:00",
+            ],
+            "2025-11-03T09:00:00-05:00",
+        ),
+    ],
+    ids=["spring-forward", "fall-back"],
+)
+def test_daily_calendar_gap_preserves_dst_across_non_nanosecond_units(unit, dates, expected):
+    times = _localized_times(dates, unit)
+    (warning,) = _warnings(times)
+    details = warning.evidence[0].details
+    assert details["cadence"] == "1 day"
+    assert details["missing_intervals"] == 1
+    assert details["gap_start"] == details["gap_end"] == expected
+    assert details["expected_timestamps"] == (expected,)
+
+
+@pytest.mark.parametrize("unit", ["s", "ms", "us"])
+@pytest.mark.parametrize(
+    "dates",
+    [
+        [
+            "2025-03-06T02:30:00", "2025-03-07T02:30:00", "2025-03-08T02:30:00",
+            "2025-03-10T02:30:00", "2025-03-11T02:30:00", "2025-03-12T02:30:00",
+        ],
+        [
+            "2025-10-30T01:30:00", "2025-10-31T01:30:00", "2025-11-01T01:30:00",
+            "2025-11-03T01:30:00", "2025-11-04T01:30:00", "2025-11-05T01:30:00",
+        ],
+    ],
+    ids=["nonexistent", "ambiguous"],
+)
+def test_invalid_local_gap_time_is_not_reported_for_non_nanosecond_units(unit, dates):
+    times = _localized_times(dates, unit)
+    assert _warnings(times) == []
+
+
+@pytest.mark.parametrize("unit", ["s", "ms", "us"])
+def test_daily_calendar_gap_reports_multi_century_gap_for_non_nanosecond_units(unit):
+    year, missing = (1600, 146_094) if _SUPPORTS_NON_NS else (1800, 73_045)
+    times = _localized_times([
+        f"{year}-01-01T00:00:00", f"{year}-01-02T00:00:00", f"{year}-01-03T00:00:00",
+        "2000-01-01T00:00:00", "2000-01-02T00:00:00",
+    ], unit, zone="UTC")
+    (warning,) = _warnings(times)
+    details = warning.evidence[0].details
+    assert details["cadence"] == "1 day"
+    assert details["gap_start"] == f"{year}-01-04T00:00:00+00:00"
+    assert details["gap_end"] == "1999-12-31T00:00:00+00:00"
+    assert details["missing_intervals"] == missing
+    assert details["expected_timestamps"] == (
+        f"{year}-01-04T00:00:00+00:00",
+        f"{year}-01-05T00:00:00+00:00",
+        f"{year}-01-06T00:00:00+00:00",
+    )
+    assert details["examples_omitted"] == missing - 3
+    assert details["observed_before"] == f"{year}-01-03T00:00:00+00:00"
+    assert details["observed_after"] == "2000-01-01T00:00:00+00:00"
+
+
+def test_fixed_cadence_fallback_survives_multi_century_tz_aware_gap():
+    year, missing = (1600, 3_506_327) if _SUPPORTS_NON_NS else (1800, 1_753_151)
+    times = _localized_times([
+        f"{year}-01-01T00:00:00", "2000-01-01T00:00:00", "2000-01-01T01:00:00",
+        "2000-01-01T02:00:00", "2000-01-01T03:00:00",
+    ], "s", zone="UTC")
+    (warning,) = _warnings(times)
+    details = warning.evidence[0].details
+    assert details["cadence"] == "1 hour"
+    assert details["gap_start"] == f"{year}-01-01T01:00:00+00:00"
+    assert details["gap_end"] == "1999-12-31T23:00:00+00:00"
+    assert details["missing_intervals"] == missing
+
+
+def test_nanosecond_calendar_gap_overflow_returns_no_warnings():
+    times = pd.DatetimeIndex(np.array([
+        "1700-01-01T00:00:00", "1700-01-02T00:00:00", "1700-01-03T00:00:00",
+        "2200-01-01T00:00:00", "2200-01-02T00:00:00",
+    ], dtype="datetime64[ns]")).tz_localize("UTC")
+    assert _warnings(times) == []

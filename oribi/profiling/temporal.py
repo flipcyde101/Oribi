@@ -2,9 +2,10 @@
 
 import re
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, tzinfo
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 
 from ..models.evidence import Evidence, Warning
@@ -65,12 +66,30 @@ def date_like_evidence(values: pd.Series, kind: str, distinct_count: int) -> Evi
     return None
 
 
-def _daily_calendar_steps(timestamps: pd.DatetimeIndex) -> list[int] | None:
+def _day_cadence(timestamps: pd.DatetimeIndex) -> pd.Timedelta:
+    """Match one day to the timestamps' storage unit when supported."""
+    unit = getattr(timestamps, "unit", None)
+    as_unit = getattr(_DAY, "as_unit", None)
+    if unit is not None and as_unit is not None:
+        return as_unit(unit)
+    return _DAY
+
+
+def _localize_local_timestamps(
+    values: list[pd.Timestamp], zone: str | tzinfo | None,
+) -> pd.DatetimeIndex:
+    """Localize naive timestamps without promoting non-nanosecond storage to ns."""
+    return pd.DatetimeIndex(np.array([value.asm8 for value in values])).tz_localize(
+        zone, ambiguous="NaT", nonexistent="NaT",
+    )
+
+
+def _daily_calendar_steps(timestamps: pd.DatetimeIndex, day: pd.Timedelta) -> list[int] | None:
     """Require a common local clock time and dominant one-day spacing."""
     local = timestamps.tz_localize(None)
     steps = []
     for before, after in zip(local[:-1], local[1:], strict=True):
-        days, remainder = divmod(after - before, _DAY)
+        days, remainder = divmod(after - before, day)
         if days < 1 or remainder:
             return None
         steps.append(days)
@@ -123,9 +142,12 @@ def temporal_gap_warnings(
 
     timezone = timestamps.tz
     try:
-        calendar_steps = _daily_calendar_steps(timestamps) if timezone is not None else None
-        if calendar_steps is not None:
-            cadence, steps_by_interval = _DAY, calendar_steps
+        calendar_day = _day_cadence(timestamps) if timezone is not None else None
+        calendar_steps = (
+            _daily_calendar_steps(timestamps, calendar_day) if calendar_day is not None else None
+        )
+        if calendar_steps is not None and calendar_day is not None:
+            cadence, steps_by_interval = calendar_day, calendar_steps
         else:
             fixed = _fixed_cadence(timestamps)
             if fixed is None:
@@ -161,9 +183,7 @@ def temporal_gap_warnings(
         if calendar_steps is not None:
             # Use the zone name for pandas versions with limited ZoneInfo localization.
             zone = timezone.key if isinstance(timezone, ZoneInfo) else timezone
-            bounds = pd.DatetimeIndex([gap_start, gap_end]).tz_localize(
-                zone, ambiguous="NaT", nonexistent="NaT",
-            )
+            bounds = _localize_local_timestamps([gap_start, gap_end], zone)
             if bounds.hasnans:
                 continue
             gap_start, gap_end = bounds[0], bounds[1]
@@ -175,9 +195,7 @@ def temporal_gap_warnings(
             local_before + cadence * step for step in range(1, min(steps, max_examples + 1))
         ]
         if calendar_steps is not None and examples:
-            examples = list(pd.DatetimeIndex(examples).tz_localize(
-                zone, ambiguous="NaT", nonexistent="NaT",
-            ).dropna())
+            examples = list(_localize_local_timestamps(examples, zone).dropna())
         evidence = Evidence(
             "temporal_gap",
             f"{missing_count} timestamp(s) may be absent relative to an inferred {cadence_text} cadence. {cadence_support}",
