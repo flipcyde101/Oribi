@@ -183,7 +183,11 @@ def _index_label_key(value: Any, active: set[int] | None = None) -> Any:
                 ("nan",) if np.isnan(value.imag) else value.imag,
             )
         return ("value", value)
-    if isinstance(value, (list, tuple, Mapping, set, frozenset)):
+    if isinstance(
+        value,
+        (list, tuple, Mapping, set, frozenset, pd.Series, pd.DataFrame, pd.Index, pd.api.extensions.ExtensionArray),
+    ):
+        # The text of a pandas object depends on display options and can be truncated.
         if active is None:
             active = set()
         identity = id(value)
@@ -200,6 +204,30 @@ def _index_label_key(value: Any, active: set[int] | None = None) -> Any:
                     "mapping",
                     frozenset((_index_label_key(k, active), _index_label_key(v, active)) for k, v in value.items()),
                 )
+            if isinstance(value, pd.DataFrame):
+                return (
+                    "dataframe",
+                    _index_label_key(value.index, active),
+                    _index_label_key(value.columns, active),
+                    tuple(_index_label_key(value.iloc[:, i], active) for i in range(value.shape[1])),
+                )
+            if isinstance(value, pd.Series):
+                return (
+                    "series",
+                    str(value.dtype),
+                    _index_label_key(value.name, active),
+                    _index_label_key(value.index, active),
+                    tuple(_index_label_key(item, active) for item in value),
+                )
+            if isinstance(value, pd.Index):
+                return (
+                    "index",
+                    str(value.dtype),
+                    tuple(_index_label_key(name, active) for name in value.names),
+                    tuple(_index_label_key(item, active) for item in value),
+                )
+            if isinstance(value, pd.api.extensions.ExtensionArray):
+                return ("extension_array", str(value.dtype), tuple(_index_label_key(item, active) for item in value))
             return ("set", frozenset(_index_label_key(item, active) for item in value))
         finally:
             active.discard(identity)

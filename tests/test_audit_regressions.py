@@ -405,6 +405,46 @@ def test_array_valued_single_index_labels_are_profiled(values, unique, duplicate
     assert context.to_dict()["profile"]["index"]["unique_count"] == unique
 
 
+@pytest.mark.parametrize("wrap", [
+    pd.Series,
+    lambda values: pd.DataFrame({"x": values}),
+    pd.Index,
+    lambda values: pd.array(values, dtype="Int64"),
+    lambda values: [pd.Series(values)],
+], ids=["series", "dataframe", "index", "extension-array", "nested-series"])
+@pytest.mark.parametrize("max_rows", [10, 200])
+def test_pandas_valued_index_labels_ignore_display_options(wrap, max_rows):
+    values = list(range(100))
+    changed = [*values[:50], 999, *values[51:]]
+    # Equal but distinct objects catch identity-only comparisons.
+    index = _object_index([wrap(values), wrap(changed), wrap(values)])
+    frame = pd.DataFrame({"x": [1, 2, 3]}, index=index)
+
+    with pd.option_context("display.max_rows", max_rows, "display.max_seq_items", max_rows):
+        profile = inspect(frame).profile.index
+
+    assert profile is not None
+    assert profile.unique_count == 2
+    assert profile.duplicate_count == 1
+    assert profile.is_unique is False
+
+
+def test_series_valued_index_labels_compare_values_index_name_and_dtype():
+    base = pd.Series([1.0, np.nan], index=["a", "b"], name="s")
+    index = _object_index([
+        base,
+        base.copy(),
+        base.rename("t"),
+        base.set_axis(["a", "c"]),
+        base.astype("Float64"),
+    ])
+    profile = inspect(pd.DataFrame({"x": range(5)}, index=index)).profile.index
+
+    assert profile is not None
+    assert profile.unique_count == 4
+    assert profile.duplicate_count == 1
+
+
 def test_custom_ambiguous_equality_index_labels_are_profiled():
     class UnhashableArrayEq:
         __hash__ = None
