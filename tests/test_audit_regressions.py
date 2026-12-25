@@ -268,6 +268,18 @@ def test_multiindex_missing_values_are_counted_like_pandas():
     assert profile.is_unique is False
 
 
+@pytest.mark.parametrize("names", [(1, 0), (pd.NA, "flag")], ids=["integer-names", "na-name"])
+def test_multiindex_dtypes_follow_level_positions(names):
+    index = pd.MultiIndex.from_arrays([[10, 20], [True, False]], names=names)
+    frame = pd.DataFrame({"value": [1, 2]}, index=index)
+
+    profile = inspect(frame).profile.index
+
+    assert profile.dtypes == ("int64", "bool")
+    assert profile.names == names
+    assert tuple(frame.index.names) == names
+
+
 def test_multiindex_with_repeated_names_is_profiled():
     index = pd.MultiIndex.from_tuples(
         [("us", 1), ("us", 1), ("ca", 2), (None, 3)], names=["key", "key"]

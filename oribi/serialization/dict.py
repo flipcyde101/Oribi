@@ -11,7 +11,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from ..models.evidence import CategoricalContext
+from ..models.evidence import CategoricalContext, Evidence
 
 _NANOSECONDS_PER_UNIT = {
     "W": 604_800_000_000_000,
@@ -39,11 +39,15 @@ def _circular_reference_error(path: str) -> _CircularReferenceError:
 
 
 def _timedelta_iso8601(value: np.timedelta64) -> str | None:
-    """Format a NumPy duration while preserving fixed-unit precision."""
+    """Format a NumPy duration while preserving calendar units and precision."""
     if np.isnat(value):
         return None
     unit, step = np.datetime_data(value.dtype)
     ticks = int(value.astype("int64")) * step
+    if unit in ("Y", "M"):
+        # Calendar durations need a reference date to convert to elapsed seconds.
+        sign = "-" if ticks < 0 else ""
+        return f"{sign}P{abs(ticks)}{unit}"
     decimal_places = 9
     if unit in _NANOSECONDS_PER_UNIT:
         # Scaling native ticks as Python integers keeps long durations exact.
@@ -92,7 +96,7 @@ def _normalize(
                 else:
                     result[field.name] = _normalize(
                         getattr(value, field.name), include_values,
-                        evidence_details=(type(value).__name__ == "Evidence" and field.name == "details"),
+                        evidence_details=(field.name == "details" and isinstance(value, Evidence)),
                         _active=_active, _path=f"{_path}.{field.name}" if _path else field.name,
                     )
             return result
@@ -184,6 +188,7 @@ def to_dict(context: Any, *, include_values: bool = False) -> dict[str, Any]:
     Dataclass instances expand into dictionaries of exported fields.
     Dataclass types serialize as ``str(value)`` without calling ``item()``.
 
+    Default exports omit string details for ``Evidence`` and its subclasses.
     Pandas missing scalars, non-finite floats, and extended floating-point
     scalars outside IEEE 754 float64 / JSON number range normalize to ``None``.
     """

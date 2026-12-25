@@ -8,7 +8,7 @@ from .cardinality import format_uniqueness_ratio
 from .categories import format_categories
 from .semantic_type import describe_semantic_type
 
-_MARKDOWN_SPECIALS = re.compile(r"[\\`*\[\]<>~|]|(?<![0-9A-Za-z])_|_(?![0-9A-Za-z])")
+_MARKDOWN_SPECIALS = re.compile(r"[\\`*\[\]<>~|&]|(?<![0-9A-Za-z])_|_(?![0-9A-Za-z])")
 _LINE_BREAKS = re.compile(r"\s*[\r\n]+\s*")
 
 
@@ -61,6 +61,12 @@ def _md_sql(sql: str) -> list[str]:
 def _md_column_name(name: str) -> str:
     """Render empty column names with a visible Markdown-only label."""
     return "(empty)" if name == "" else _md(name)
+
+
+def _md_column_heading(name: str) -> str:
+    """Keep trailing hashes in labels like ``Order #`` from closing the heading."""
+    label = _md_column_name(name)
+    return re.sub(r"(?<=[ \t])#+[ \t]*$", lambda match: "\\" + match.group(0), label)
 
 
 def to_markdown(context: Any, *, include_values: bool = False) -> str:
@@ -295,7 +301,7 @@ def to_markdown(context: Any, *, include_values: bool = False) -> str:
         s = col.statistics
 
         lines += [
-            f"### {_md_column_name(col.name)}",
+            f"### {_md_column_heading(col.name)}",
             "",
             f"**{col.dtype}** ({col.logical_type}) · "
             f"**{col.semantic.role}** "

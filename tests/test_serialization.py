@@ -536,6 +536,14 @@ def _without_metric_sql(markdown: str) -> str:
     return "\n".join(kept)
 
 
+def test_markdown_preserves_literal_character_references_in_column_names():
+    context = inspect(pd.DataFrame({"R&amp;D": [1, 2, 3], "Line&#10;items": [4, 5, 6]}))
+
+    report = context.to_markdown()
+    assert r"### R\&amp;D" in report
+    assert r"### Line\&#10;items" in report
+
+
 def test_markdown_renders_column_names_as_literal_text():
     import pandas as pd
 
@@ -566,6 +574,18 @@ def test_markdown_renders_column_names_as_literal_text():
     # Underscores inside a word are left readable.
     assert "### order_id" in markdown
     assert r"order\_id" not in markdown
+
+
+def test_markdown_preserves_trailing_hashes_in_column_headings():
+    frame = pd.DataFrame({"Order": [1, 2], "Order\n#": [3, 4], "Batch ##": [5, 6], "C#": [7, 8]})
+    context = inspect(frame)
+    markdown = context.to_markdown()
+
+    headings = [line for line in markdown.splitlines() if line.startswith("### ")]
+    assert headings == ["### Order", r"### Order \#", r"### Batch \##", "### C#"]
+    assert "- **Order #**:" in markdown
+    assert context.get_column("Order\n#").name == "Order\n#"
+
 
 def test_compact_context_keeps_multiline_column_labels_on_one_line():
     name = "Delivery\nWarehouse"
@@ -681,6 +701,26 @@ def test_redaction_applies_to_categorical_context_subclasses():
     assert context.to_dict()["columns"][0]["categories"]["values"] == []
     assert "hidden-plan-a" not in context.to_json()
     assert "hidden-plan-a" in context.to_json(include_values=True)
+
+
+def test_structured_exports_redact_evidence_subclass_details_by_default():
+    from oribi import Evidence, Warning
+
+    class CustomEvidence(Evidence):
+        pass
+
+    details = {"sample": "sample-label", "count": 2}
+    evidence = CustomEvidence("frequency", "Observed frequency", details)
+    warning = Warning("example", "low", "Example", "Repeated value", evidence=(evidence,))
+    context = replace(inspect(pd.DataFrame({"value": [1, 1]})), warnings=(warning,))
+
+    default = context.to_dict()
+    assert default["warnings"][0]["evidence"][0]["details"] == {"count": 2}
+    assert _strict_json_loads(context.to_json()) == default
+
+    local = context.to_dict(include_values=True)
+    assert local["warnings"][0]["evidence"][0]["details"] == details
+    assert _strict_json_loads(context.to_json(include_values=True)) == local
 
 
 def test_text_category_values_distinguish_types_and_render_once():
@@ -1119,6 +1159,25 @@ def test_numpy_timedelta_samples_outside_nanosecond_range(value, expected):
     exported = context.to_dict(include_values=True)
     assert exported["columns"][0]["statistics"]["top_values"] == [[[expected], 1]]
     assert json.loads(context.to_json(include_values=True)) == exported
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (np.timedelta64(1, "Y"), "P1Y"),
+        (np.timedelta64(-2, "M"), "-P2M"),
+        (np.timedelta64(3, "2M"), "P6M"),
+        (np.timedelta64(0, "M"), "P0M"),
+    ],
+    ids=["years", "negative-months", "compound-months", "zero-months"],
+)
+def test_numpy_timedelta_samples_keep_calendar_units(value, expected):
+    context = inspect(pd.DataFrame({"samples": [[value]]}))
+
+    exported = context.to_dict(include_values=True)
+    assert exported["columns"][0]["statistics"]["top_values"] == [[[expected], 1]]
+    assert json.loads(context.to_json(include_values=True)) == exported
+    assert context.to_dict()["columns"][0]["statistics"]["top_values"] == []
 
 
 @pytest.mark.parametrize(

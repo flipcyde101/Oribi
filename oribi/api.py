@@ -84,12 +84,12 @@ def _profile_index(df: pd.DataFrame) -> IndexContext | None:
     if default:
         return None
     names = tuple(index.names)
-    dtypes = tuple(str(index.get_level_values(i).dtype) for i in range(index.nlevels))
     if isinstance(index, pd.MultiIndex):
-        # Level names may repeat, so use positional labels for this temporary frame.
-        index_frame = index.to_frame(index=False, name=list(range(index.nlevels)))
-    else:
-        index_frame = index.to_frame(index=False)
+        # get_level_values checks names before positions. Give the temporary
+        # index positional names that also keep the frame's columns unique.
+        index = index.set_names(list(range(index.nlevels)))
+    dtypes = tuple(str(index.get_level_values(i).dtype) for i in range(index.nlevels))
+    index_frame = index.to_frame(index=False)
     missing = int(index_frame.isna().any(axis=1).sum())
     try:
         if isinstance(index, pd.MultiIndex) and index.nlevels == 1:
@@ -167,6 +167,8 @@ def inspect(df: pd.DataFrame, *, options: ProfileOptions | None = None) -> Datas
     The returned context contains no reference to ``df``. Sampled built-in lists
     and dictionaries are copied, including those nested within them. Temporal
     role inference for string or object columns preserves their stored values.
+    For a MultiIndex, ``profile.index.dtypes`` follows the order of the levels
+    regardless of their names.
     Fallback distinct counts describe a column without qualifying it for key
     searches, cross-column relationship scans, or SQL metrics.
     Source declarations in ``df.attrs["oribi_summary_statistics"]`` can
