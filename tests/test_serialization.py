@@ -866,6 +866,21 @@ def test_summary_preserves_custom_grain_label_for_named_columns():
     assert "Likely grain: order_id + line_id" not in summary
 
 
+@pytest.mark.parametrize("data", [
+    {"": ["a", "b", "c", "d"]},
+    {"": ["a", "a", "b", "b"], "region": ["e", "w", "e", "w"]},
+], ids=["single", "composite"])
+def test_summary_preserves_custom_grain_label_for_empty_column_names(data):
+    context = inspect(pd.DataFrame(data))
+    assert context.grain is not None
+    assert "" in context.grain.columns
+
+    summary = replace(context, grain=replace(context.grain, label="Order line")).summary()
+
+    assert f"Likely grain: Order line (confidence {context.grain.confidence:.2f})." in summary
+    assert "(empty)" not in summary
+
+
 def test_summary_distinguishes_named_and_undetermined_grain():
     named = inspect(pd.DataFrame({"row_id": [10, 20, 30, 40]}))
     undetermined = inspect(pd.DataFrame({"region": ["east", "east", "west", "west"]}))

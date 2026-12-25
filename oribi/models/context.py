@@ -85,6 +85,7 @@ class DatasetContext:
             label = (
                 " + ".join(column or "(empty)" for column in self.grain.columns)
                 if "" in self.grain.columns
+                and self.grain.label == " + ".join(self.grain.columns)
                 else self.grain.label or "(empty)"
             )
             parts.append(f"Likely grain: {label} (confidence {self.grain.confidence:.2f}).")
