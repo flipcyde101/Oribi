@@ -419,3 +419,24 @@ def test_measure_pairs_handle_composite_sparse_partitions():
         invalid_ctx = inspect(invalid_frame)
         assert _ratios(invalid_ctx) == []
         assert all(relation.kind != "count_ratio" for relation in invalid_ctx.relationships)
+
+
+@pytest.mark.parametrize("partition_by", [["area_id", "region"], ["region", "area_id"]])
+@pytest.mark.parametrize(("area_ids", "is_unique"), [([0, 1, 0, 1], True), ([0, 1, 0, 0], False)])
+def test_mixed_sparse_partition_ignores_non_unique_input_index(partition_by, area_ids, is_unique):
+    frame = pd.DataFrame(
+        {
+            "area_id": pd.arrays.SparseArray(area_ids, fill_value=0),
+            "region": ["east", "east", "west", "west"],
+            "total_rooms": [2, 3, 4, 5],
+            "household_count": [1, 2, 3, 4],
+        },
+        index=[9, 3, 9, 2],
+    )
+    frame.attrs["oribi_measure_pairs"] = [
+        _declaration(
+            "count_ratio", "total_rooms", "household_count", "rooms", "household",
+            partition_by=partition_by,
+        ),
+    ]
+    assert len(_ratios(inspect(frame))) == int(is_unique)
