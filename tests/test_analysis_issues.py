@@ -88,6 +88,29 @@ def test_sparse_numeric_constancy_remains_supported():
     assert column.cardinality.constancy.code == "constant_column"
 
 
+def test_sparse_object_constancy_avoids_to_dense(monkeypatch):
+    from oribi.profiling.cardinality import _constancy_evidence
+
+    def fail_to_dense(self):
+        raise AssertionError("to_dense() should not be called for constancy inference")
+
+    monkeypatch.setattr(pd.arrays.SparseArray, "to_dense", fail_to_dense)
+
+    constant = pd.Series(
+        pd.arrays.SparseArray(["same"] * 100, dtype=pd.SparseDtype(object, fill_value="same")),
+        name="value",
+    )
+    constant_evidence = _constancy_evidence(constant, len(constant), len(constant), 0)
+    assert constant_evidence is not None
+    assert constant_evidence.code == "constant_column"
+
+    mixed = pd.Series(
+        pd.arrays.SparseArray(["same"] * 99 + [1], dtype=pd.SparseDtype(object, fill_value="same")),
+        name="value",
+    )
+    assert _constancy_evidence(mixed, len(mixed), 99, 0) is None
+
+
 def test_sparse_duplicates_match_dense_without_mutating_the_input():
     values = pd.Series(pd.arrays.SparseArray([0.0, 0.0, None, None, 1.0]), name="amount")
     frame = values.to_frame()

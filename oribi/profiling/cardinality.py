@@ -16,11 +16,15 @@ def _constancy_evidence(
         observed.dtype.subtype
     )
     if observed.dtype == object or is_sparse_object:
-        values = (
-            pd.Series(cast(pd.arrays.SparseArray, observed.array).to_dense(), dtype=object)
-            if is_sparse_object
-            else observed
-        )
+        if is_sparse_object:
+            sparse_array = cast(pd.arrays.SparseArray, observed.array)
+            values: object = (
+                [*sparse_array.sp_values, sparse_array.fill_value]
+                if sparse_array.npoints < len(observed)
+                else sparse_array.sp_values
+            )
+        else:
+            values = observed
         if pd.api.types.infer_dtype(values, skipna=False) in {"mixed", "mixed-integer"}:
             # Object equality can group unlike values, such as True and 1.
             return None
